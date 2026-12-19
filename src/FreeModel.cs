@@ -24,6 +24,67 @@ namespace FreeModel
 
     enum ServerState { Stopped, Starting, Running, Failed, PortBusy }
 
+    class ThemedComboBox : ComboBox
+    {
+        public Color BorderColor = Color.FromArgb(224, 220, 214);
+        public Color ArrowColor = Color.FromArgb(112, 105, 98);
+        public Color HoverBackColor = Color.FromArgb(237, 233, 227);
+        public Color HoverForeColor = Color.FromArgb(43, 40, 37);
+
+        public ThemedComboBox()
+        {
+            FlatStyle = FlatStyle.Flat;
+            DrawMode = DrawMode.OwnerDrawFixed;
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected
+                         && (e.State & DrawItemState.ComboBoxEdit) != DrawItemState.ComboBoxEdit;
+            Color bg = selected ? HoverBackColor : BackColor;
+            Color fg = selected ? HoverForeColor : ForeColor;
+            using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
+            string text = GetItemText(Items[e.Index]);
+            var rect = new Rectangle(e.Bounds.X + 4, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 6), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, text, Font, rect, fg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x000F)
+            {
+                using (var g = Graphics.FromHwnd(Handle))
+                {
+                    int bw = Math.Max(18, SystemInformation.VerticalScrollBarWidth + 2);
+                    using (var p = new Pen(BackColor, 2))
+                        g.DrawRectangle(p, 1, 1, Width - 3, Height - 3);
+                    var arrowRect = new Rectangle(Width - bw - 1, 1, bw, Height - 2);
+                    using (var b = new SolidBrush(BackColor))
+                        g.FillRectangle(b, arrowRect);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    float cx = arrowRect.Left + arrowRect.Width / 2f;
+                    float cy = arrowRect.Top + arrowRect.Height / 2f;
+                    using (var pen = new Pen(ArrowColor, 1.5f))
+                    {
+                        pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                        pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                        pen.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                        g.DrawLines(pen, new PointF[] {
+                            new PointF(cx - 4f, cy - 2f),
+                            new PointF(cx, cy + 2f),
+                            new PointF(cx + 4f, cy - 2f)
+                        });
+                    }
+                    using (var border = new Pen(BorderColor))
+                        g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+                }
+            }
+        }
+    }
+
     static class Program
     {
         public const string Title = "FreeModel";
@@ -98,14 +159,41 @@ namespace FreeModel
 
         // ---- 控件 ----
         Label dot, statusText, statusSub;
-        ComboBox cmbModel, cmbEngine, cmbContext;
+        ThemedComboBox cmbModel, cmbEngine, cmbContext;
         Label modelNote, modelBadge;
         bool updatingChoices;
         Button btnStart, btnStop, btnOpenAgent, btnWeb, btnBrowse, btnLogDir, btnCopyApi, btnTheme, btnEditConfig, btnReloadConfig;
-        ComboBox cmbDir, cmbAgent;
-        TextBox txtLog;
+        ThemedComboBox cmbDir, cmbAgent;
+        Panel logPanel;
+        RichTextBox txtLog;
         System.Windows.Forms.Timer timer;
         string lastLogShown = null;
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyNativeWindowTheme();
+        }
+
+        void ApplyNativeWindowTheme()
+        {
+            if (IsHandleCreated)
+            {
+                int dark = darkTheme ? 1 : 0;
+                if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
+                int caption = darkTheme ? ColorTranslator.ToWin32(Bg) : unchecked((int)0xFFFFFFFF);
+                DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+            }
+            if (txtLog != null && txtLog.IsHandleCreated)
+                SetWindowTheme(txtLog.Handle, darkTheme ? "DarkMode_Explorer" : "Explorer", null);
+            foreach (var c in new[] { cmbModel, cmbEngine, cmbContext, cmbDir, cmbAgent })
+                if (c != null && c.IsHandleCreated)
+                    SetWindowTheme(c.Handle, darkTheme ? "DarkMode_CFD" : "Explorer", null);
+        }
 
         public MainForm()
         {
@@ -389,12 +477,13 @@ namespace FreeModel
             return b;
         }
 
-        ComboBox MakeSelector(string label, int x, int y, int width)
+        ThemedComboBox MakeSelector(string label, int x, int y, int width)
         {
             MakeLabel(label, x, y, width, 18, 9f, FontStyle.Regular, Muted);
-            var box = new ComboBox();
+            var box = new ThemedComboBox();
             box.Location = new Point(x, y + 22); box.Size = new Size(width, 30);
             box.Font = new Font("Microsoft YaHei UI", 9.5f);
+            box.ItemHeight = 22;
             box.DropDownStyle = ComboBoxStyle.DropDownList;
             box.BackColor = Card; box.ForeColor = Ink;
             Controls.Add(box);
@@ -527,8 +616,9 @@ namespace FreeModel
             MakeLabel("连接到工作区", L, y, 400, 22, 11f, FontStyle.Bold, Ink);
             MakeLabel("把本地模型交给你的代码工具", L + 340, y + 2, W - 340, 20, 9f, FontStyle.Regular, Muted).TextAlign = ContentAlignment.MiddleRight;
             y += 30;
-            cmbDir = new ComboBox();
-            cmbDir.Location = new Point(L, y + 4); cmbDir.Size = new Size(W - 92, 26); cmbDir.Font = new Font("Microsoft YaHei UI", 9.5f);
+            cmbDir = new ThemedComboBox();
+            cmbDir.Location = new Point(L, y + 4); cmbDir.Size = new Size(W - 92, 28); cmbDir.Font = new Font("Microsoft YaHei UI", 9.5f);
+            cmbDir.ItemHeight = 22;
             cmbDir.DropDownStyle = ComboBoxStyle.DropDown;
             foreach (string d in RecentDirs()) cmbDir.Items.Add(d);
             if (defaultDir.Length > 0 && Directory.Exists(defaultDir))
@@ -545,9 +635,10 @@ namespace FreeModel
             btnBrowse = MakeButton("选择…", L + W - 84, y + 1, 84, false);
             btnBrowse.Click += delegate { BrowseDir(); };
             y += 44;
-            cmbAgent = new ComboBox();
+            cmbAgent = new ThemedComboBox();
             cmbAgent.Location = new Point(L, y + 2); cmbAgent.Size = new Size(W - 172, 32);
             cmbAgent.Font = new Font("Microsoft YaHei UI", 9.5f);
+            cmbAgent.ItemHeight = 24;
             cmbAgent.DropDownStyle = ComboBoxStyle.DropDownList;
             cmbAgent.BackColor = Card; cmbAgent.ForeColor = Ink;
             cmbAgent.Items.Add("OpenCode"); cmbAgent.Items.Add("pi"); cmbAgent.Items.Add("DeepSeek Harness (dsh)");
@@ -576,14 +667,20 @@ namespace FreeModel
             };
             Controls.Add(btnLogDir);
             y += 26;
-            txtLog = new TextBox();
-            txtLog.Multiline = true; txtLog.ReadOnly = true; txtLog.ScrollBars = ScrollBars.Vertical; txtLog.WordWrap = true;
-            txtLog.Font = new Font("Consolas", 8.5f); txtLog.BackColor = Color.FromArgb(14, 19, 23); txtLog.ForeColor = Color.FromArgb(196, 214, 211); txtLog.BorderStyle = BorderStyle.FixedSingle;
-            txtLog.Location = new Point(L, y); txtLog.Size = new Size(W, 150);
-            Controls.Add(txtLog);
+            logPanel = new Panel();
+            logPanel.Location = new Point(L, y); logPanel.Size = new Size(W, 150); logPanel.BackColor = Color.FromArgb(251, 250, 248);
+            logPanel.Paint += delegate(object s, PaintEventArgs e) { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, logPanel.Width - 1, logPanel.Height - 1); };
+            Controls.Add(logPanel);
+            txtLog = new RichTextBox();
+            txtLog.Multiline = true; txtLog.ReadOnly = true; txtLog.ScrollBars = RichTextBoxScrollBars.Vertical; txtLog.WordWrap = true;
+            txtLog.DetectUrls = false;
+            txtLog.Font = new Font("Consolas", 8.5f); txtLog.BackColor = logPanel.BackColor; txtLog.ForeColor = Color.FromArgb(65, 59, 54); txtLog.BorderStyle = BorderStyle.None;
+            txtLog.Location = new Point(8, 6); txtLog.Size = new Size(W - 16, 138);
+            logPanel.Controls.Add(txtLog);
             y += 150 + 20;
 
             ClientSize = new Size(L * 2 + W, y);
+            Shown += delegate { ActiveControl = btnStart; cmbDir.SelectionLength = 0; };
             ResumeLayout(false);
             PerformLayout();
             ApplyTheme();
@@ -602,11 +699,12 @@ namespace FreeModel
             Color oldAccent = Clay, oldButtonAccent = ButtonAccent, oldGreen = Green, oldAmber = Amber, oldRed = Red, oldGrey = Grey;
             if (darkTheme)
             {
-                Bg = Color.FromArgb(25, 25, 26); Card = Color.FromArgb(35, 35, 36);
-                Line = Color.FromArgb(59, 58, 57); Ink = Color.FromArgb(242, 238, 233);
-                Muted = Color.FromArgb(171, 163, 155); Clay = Color.FromArgb(241, 145, 108); ButtonAccent = Color.FromArgb(241, 145, 108);
-                Green = Color.FromArgb(116, 211, 150); Amber = Color.FromArgb(241, 185, 103);
-                Red = Color.FromArgb(247, 123, 112); Grey = Color.FromArgb(133, 130, 126);
+                // 冷石板灰 + 科技蓝（Cursor / Linear / VS Code Dark 风格）
+                Bg = Color.FromArgb(19, 22, 28); Card = Color.FromArgb(27, 31, 39);
+                Line = Color.FromArgb(43, 49, 62); Ink = Color.FromArgb(230, 237, 247);
+                Muted = Color.FromArgb(139, 150, 168); Clay = Color.FromArgb(96, 165, 250); ButtonAccent = Color.FromArgb(47, 111, 235);
+                Green = Color.FromArgb(52, 211, 153); Amber = Color.FromArgb(251, 191, 36);
+                Red = Color.FromArgb(248, 113, 113); Grey = Color.FromArgb(100, 116, 139);
             }
             else
             {
@@ -621,9 +719,12 @@ namespace FreeModel
             if (btnTheme != null) btnTheme.Text = darkTheme ? "浅色模式" : "深色模式";
             if (txtLog != null)
             {
-                txtLog.BackColor = darkTheme ? Color.FromArgb(19, 19, 20) : Color.FromArgb(251, 250, 248);
-                txtLog.ForeColor = darkTheme ? Color.FromArgb(218, 211, 204) : Color.FromArgb(65, 59, 54);
+                Color logBg = darkTheme ? Color.FromArgb(15, 18, 24) : Color.FromArgb(251, 250, 248);
+                txtLog.BackColor = logBg;
+                txtLog.ForeColor = darkTheme ? Color.FromArgb(203, 213, 225) : Color.FromArgb(65, 59, 54);
+                if (logPanel != null) logPanel.BackColor = logBg;
             }
+            ApplyNativeWindowTheme();
             RefreshUi();
             Invalidate(true);
         }
@@ -645,29 +746,38 @@ namespace FreeModel
                 var button = c as Button;
                 if (button != null)
                 {
-                    button.FlatAppearance.BorderColor = button == btnStart || button == btnOpenAgent ? ButtonAccent : Line;
-                    button.FlatAppearance.MouseOverBackColor = button == btnStart || button == btnOpenAgent
-                        ? (darkTheme ? Color.FromArgb(250, 164, 130) : Color.FromArgb(237, 154, 119))
-                        : (darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(237, 233, 227));
-                    button.FlatAppearance.MouseDownBackColor = button == btnStart || button == btnOpenAgent
-                        ? (darkTheme ? Color.FromArgb(217, 112, 77) : Color.FromArgb(211, 114, 77))
-                        : (darkTheme ? Color.FromArgb(55, 54, 53) : Color.FromArgb(228, 222, 214));
-                    if (button == btnStart || button == btnOpenAgent)
+                    bool isPrimary = button == btnStart || button == btnOpenAgent;
+                    button.FlatAppearance.BorderColor = isPrimary ? ButtonAccent : Line;
+                    button.FlatAppearance.MouseOverBackColor = isPrimary
+                        ? (darkTheme ? Color.FromArgb(59, 130, 246) : Color.FromArgb(237, 154, 119))
+                        : (darkTheme ? Color.FromArgb(36, 42, 54) : Color.FromArgb(237, 233, 227));
+                    button.FlatAppearance.MouseDownBackColor = isPrimary
+                        ? (darkTheme ? Color.FromArgb(37, 99, 235) : Color.FromArgb(211, 114, 77))
+                        : (darkTheme ? Color.FromArgb(44, 51, 66) : Color.FromArgb(228, 222, 214));
+                    if (isPrimary)
                     {
                         button.BackColor = ButtonAccent;
-                        button.ForeColor = darkTheme ? Bg : Ink;
+                        button.ForeColor = darkTheme ? Color.White : Ink;
                     }
-                    else
+                    else if (button != btnLogDir)
                     {
-                        button.FlatAppearance.BorderColor = Line;
-                        button.FlatAppearance.MouseOverBackColor = darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(237, 233, 227);
-                        button.FlatAppearance.MouseDownBackColor = darkTheme ? Color.FromArgb(55, 54, 53) : Color.FromArgb(228, 222, 214);
+                        button.BackColor = Card;
+                        button.ForeColor = Ink;
                     }
                 }
                 var panel = c as Panel;
-                if (panel != null && panel.BackColor != Bg) panel.BackColor = Card;
-                var combo = c as ComboBox;
-                if (combo != null) { combo.BackColor = Card; combo.ForeColor = Ink; }
+                if (panel != null && panel != logPanel && panel.BackColor != Bg) panel.BackColor = Card;
+                var combo = c as ThemedComboBox;
+                if (combo != null)
+                {
+                    combo.BackColor = Card;
+                    combo.ForeColor = Ink;
+                    combo.BorderColor = Line;
+                    combo.ArrowColor = Muted;
+                    combo.HoverBackColor = darkTheme ? Color.FromArgb(43, 56, 82) : Color.FromArgb(237, 233, 227);
+                    combo.HoverForeColor = darkTheme ? Color.White : Ink;
+                    combo.Invalidate();
+                }
                 ApplyThemeToControls(c.Controls, oldBg, oldCard, oldLine, oldInk, oldMuted, oldAccent, oldButtonAccent, oldGreen, oldAmber, oldRed, oldGrey);
             }
         }
@@ -907,16 +1017,16 @@ namespace FreeModel
             bool sameAsRunning = up && sel != null && string.Equals(sel.Id, servingId, StringComparison.OrdinalIgnoreCase);
             btnStart.Enabled = sel != null && !busy && !sameAsRunning;
             btnStart.Text = up && !sameAsRunning ? "切换到这个模型" : "启动模型";
-            btnStart.BackColor = btnStart.Enabled ? ButtonAccent : (darkTheme ? Color.FromArgb(46, 45, 44) : Color.FromArgb(236, 232, 226));
-            btnStart.ForeColor = btnStart.Enabled ? (darkTheme ? Bg : Ink) : (darkTheme ? Grey : Color.FromArgb(136, 129, 122));
+            btnStart.BackColor = btnStart.Enabled ? ButtonAccent : (darkTheme ? Color.FromArgb(34, 39, 50) : Color.FromArgb(236, 232, 226));
+            btnStart.ForeColor = btnStart.Enabled ? (darkTheme ? Color.White : Ink) : (darkTheme ? Grey : Color.FromArgb(136, 129, 122));
             btnStart.FlatAppearance.BorderColor = btnStart.Enabled ? ButtonAccent : Line;
             btnStop.Enabled = up || busy || current == ServerState.PortBusy && LaunchAlive();
             btnWeb.Enabled = up;
             foreach (var b in new[] { btnStop, btnWeb })
             {
-                b.ForeColor = b.Enabled ? Ink : Grey;
-                b.BackColor = b.Enabled ? Card : (darkTheme ? Color.FromArgb(31, 31, 32) : Color.FromArgb(241, 239, 235));
-                b.FlatAppearance.BorderColor = b.Enabled ? Line : (darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(232, 228, 222));
+                b.ForeColor = b.Enabled ? Ink : (darkTheme ? Color.FromArgb(86, 97, 117) : Grey);
+                b.BackColor = b.Enabled ? Card : (darkTheme ? Color.FromArgb(23, 27, 34) : Color.FromArgb(241, 239, 235));
+                b.FlatAppearance.BorderColor = b.Enabled ? Line : (darkTheme ? Color.FromArgb(36, 41, 52) : Color.FromArgb(232, 228, 222));
             }
         }
 
