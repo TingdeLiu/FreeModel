@@ -4,6 +4,10 @@
 
 只需一个不到 **50 KB**、零第三方依赖的原生桌面程序，就能统一启停 **Strata / Basalt / llama.cpp** 等多种本地推理引擎，并一键把当前模型无缝接入 **OpenCode**、**pi**、**DeepSeek Harness (`dsh`)** 等现代编程 Agent。
 
+| 浅色模式 | 深色模式 |
+| :---: | :---: |
+| ![FreeModel 浅色模式](docs/images/ui-light.png) | ![FreeModel 深色模式](docs/images/ui-dark.png) |
+
 ---
 
 ## 为什么做 FreeModel？
