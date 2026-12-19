@@ -1,0 +1,1178 @@
+// FreeModel：超轻量 Windows 本地模型启动器，一键启停多引擎模型服务（Strata、Basalt、llama.cpp），
+// 并一键将当前模型接入 OpenCode、pi、DeepSeek Harness (dsh)。
+// 仅依赖 Windows 自带 .NET Framework 4.0（C# 5）编译，见 build.ps1；模型清单在同目录的 launcher.json。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace FreeModel
+{
+    class ModelDef
+    {
+        public string Name, Model, Id, Engine, Context, Note, Exe, Args, Cwd;
+        public int ReadyTimeout;
+    }
+
+    enum ServerState { Stopped, Starting, Running, Failed, PortBusy }
+
+    static class Program
+    {
+        public const string Title = "FreeModel";
+
+        [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+
+        [STAThread]
+        static void Main()
+        {
+            bool created;
+            using (var mutex = new Mutex(true, "FreeModel_SingleInstance", out created))
+            {
+                if (!created)
+                {
+                    IntPtr h = FindWindow(null, Title);
+                    if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
+                    return;
+                }
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { MessageBox.Show(e.Exception.ToString(), Title + " 出错", MessageBoxButtons.OK, MessageBoxIcon.Error); };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { MessageBox.Show(Convert.ToString(e.ExceptionObject), Title + " 出错", MessageBoxButtons.OK, MessageBoxIcon.Error); };
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new MainForm());
+            }
+        }
+    }
+
+    class MainForm : Form
+    {
+        // 浅色为默认主题，颜色在切换时统一更新。
+        static Color Bg = Color.FromArgb(246, 245, 242);
+        static Color Card = Color.White;
+        static Color Line = Color.FromArgb(224, 220, 214);
+        static Color Ink = Color.FromArgb(43, 40, 37);
+        static Color Muted = Color.FromArgb(112, 105, 98);
+        static Color Clay = Color.FromArgb(181, 76, 43);
+        static Color ButtonAccent = Color.FromArgb(229, 137, 101);
+        static Color Green = Color.FromArgb(38, 132, 82);
+        static Color Amber = Color.FromArgb(166, 106, 34);
+        static Color Red = Color.FromArgb(190, 67, 65);
+        static Color Grey = Color.FromArgb(153, 147, 139);
+
+        // ---- 配置与状态 ----
+        readonly string appDir = Path.GetDirectoryName(Application.ExecutablePath);
+        readonly string stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreeModel");
+        string logDir;
+        List<ModelDef> models = new List<ModelDef>();
+        int port = 8080;
+        string defaultDir = "";     // 每次打开启动器时，项目文件夹框里默认显示的目录（launcher.json 的 defaultDir）
+        bool configMissing;
+        bool configCreatedFromTemplate;
+        Dictionary<string, object> state = new Dictionary<string, object>();
+        bool darkTheme;
+
+        // 由本启动器拉起的服务
+        int launchPid;              // cmd.exe 外壳的 PID
+        DateTime launchStart;       // 该进程的启动时间，用来防 PID 复用
+        string launchModelId;
+        string launchLog;
+        bool failureShown;
+        bool launchReady;           // 本次拉起的服务是否已经就绪过
+
+        // 后台轮询结果
+        volatile bool checking;
+        ServerState current = ServerState.Stopped;
+        string servingId;
+        string resourceText = "";
+        DateTime lastResource = DateTime.MinValue;
+
+        // ---- 控件 ----
+        Label dot, statusText, statusSub;
+        ComboBox cmbModel, cmbEngine, cmbContext;
+        Label modelNote, modelBadge;
+        bool updatingChoices;
+        Button btnStart, btnStop, btnOpenAgent, btnWeb, btnBrowse, btnLogDir, btnCopyApi, btnTheme, btnEditConfig, btnReloadConfig;
+        ComboBox cmbDir, cmbAgent;
+        TextBox txtLog;
+        System.Windows.Forms.Timer timer;
+        string lastLogShown = null;
+
+        public MainForm()
+        {
+            logDir = DefaultLogDir();
+            LoadConfig(true);
+            LoadState();
+            BuildUi();
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = 1000;
+            timer.Tick += delegate { Tick(); };
+            timer.Start();
+            Tick();
+        }
+
+        // ================= 配置 =================
+        static string S(IDictionary d, string k) { return d.Contains(k) && d[k] != null ? Convert.ToString(d[k]) : ""; }
+
+        string ConfigPath { get { return Path.Combine(appDir, "launcher.json"); } }
+
+        string DefaultLogDir()
+        {
+            string candidate = Path.Combine(appDir, "logs");
+            try { Directory.CreateDirectory(candidate); return candidate; }
+            catch { return Path.Combine(stateDir, "logs"); }
+        }
+
+        string ExpandPath(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+            if (!Path.IsPathRooted(expanded))
+            {
+                try { return Path.GetFullPath(Path.Combine(appDir, expanded)); }
+                catch { return expanded; }
+            }
+            return expanded;
+        }
+
+        static string ExpandEnv(string raw)
+        {
+            return string.IsNullOrEmpty(raw) ? "" : Environment.ExpandEnvironmentVariables(raw);
+        }
+
+        string FindTemplatePath()
+        {
+            string p1 = Path.Combine(appDir, "launcher.example.json");
+            if (File.Exists(p1)) return p1;
+            string parent = Path.GetDirectoryName(appDir);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                string p2 = Path.Combine(parent, "configs", "launcher.example.json");
+                if (File.Exists(p2)) return p2;
+            }
+            return null;
+        }
+
+        bool EnsureConfigFile()
+        {
+            if (File.Exists(ConfigPath)) return true;
+            string tpl = FindTemplatePath();
+            if (tpl != null)
+            {
+                try
+                {
+                    File.Copy(tpl, ConfigPath, false);
+                    configCreatedFromTemplate = true;
+                    return true;
+                }
+                catch { }
+            }
+            try
+            {
+                string starter = "{\r\n  \"port\": 8080,\r\n  \"defaultDir\": \"%USERPROFILE%\",\r\n  \"logDir\": \"logs\",\r\n  \"models\": []\r\n}\r\n";
+                File.WriteAllText(ConfigPath, starter, new UTF8Encoding(false));
+                configCreatedFromTemplate = true;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        void LoadConfig(bool allowTemplateCopy)
+        {
+            models.Clear();
+            port = 8080;
+            defaultDir = "";
+            logDir = DefaultLogDir();
+            configMissing = false;
+
+            string path = ConfigPath;
+            if (!File.Exists(path) && allowTemplateCopy) EnsureConfigFile();
+            if (!File.Exists(path))
+            {
+                configMissing = true;
+                return;
+            }
+
+            try
+            {
+                var js = new JavaScriptSerializer();
+                var root = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                if (root == null) return;
+                if (root.ContainsKey("port") && root["port"] != null) port = Convert.ToInt32(root["port"]);
+                if (root.ContainsKey("defaultDir") && root["defaultDir"] != null) defaultDir = ExpandPath(Convert.ToString(root["defaultDir"]));
+                if (root.ContainsKey("logDir") && root["logDir"] != null)
+                {
+                    string ld = ExpandPath(Convert.ToString(root["logDir"]));
+                    if (ld.Length > 0) logDir = ld;
+                }
+                if (root.ContainsKey("models") && root["models"] is ArrayList)
+                {
+                    foreach (object o in (ArrayList)root["models"])
+                    {
+                        var d = o as IDictionary;
+                        if (d == null) continue;
+                        var m = new ModelDef();
+                        m.Name = S(d, "name"); m.Model = S(d, "model"); m.Id = S(d, "id"); m.Engine = S(d, "engine"); m.Context = S(d, "context");
+                        if (m.Model.Length == 0) m.Model = m.Name;
+                        m.Note = S(d, "note");
+                        m.Exe = ExpandPath(S(d, "exe"));
+                        m.Args = ExpandEnv(S(d, "args"));
+                        m.Cwd = ExpandPath(S(d, "cwd"));
+                        string rt = S(d, "readyTimeout");
+                        int parsed;
+                        m.ReadyTimeout = (rt.Length > 0 && int.TryParse(rt, out parsed) && parsed > 0) ? parsed : 300;
+                        models.Add(m);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("读不了模型清单：\n" + path + "\n\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void PopulateModelSelectors(string preferredId)
+        {
+            if (cmbModel == null || cmbEngine == null || cmbContext == null) return;
+            updatingChoices = true;
+            cmbModel.Items.Clear();
+            cmbEngine.Items.Clear();
+            cmbContext.Items.Clear();
+            foreach (string name in DistinctValues(delegate(ModelDef m) { return m.Model; })) cmbModel.Items.Add(name);
+            var target = !string.IsNullOrEmpty(preferredId) ? ModelById(preferredId) : null;
+            if (target == null && models.Count > 0) target = models[0];
+            if (target != null)
+            {
+                cmbModel.SelectedItem = target.Model;
+                updatingChoices = false;
+                UpdateEngineChoices(target.Engine);
+                UpdateContextChoices(target.Context);
+            }
+            else
+            {
+                updatingChoices = false;
+                RefreshUi();
+            }
+        }
+
+        void EditConfig()
+        {
+            if (!EnsureConfigFile())
+            {
+                MessageBox.Show(this, "无法创建配置文件：\n" + ConfigPath, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            try { Process.Start("notepad.exe", "\"" + ConfigPath + "\""); }
+            catch (Exception ex) { MessageBox.Show(this, "打不开配置文件：\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        void ReloadConfig()
+        {
+            var prev = SelectedModel();
+            string prevId = prev != null ? prev.Id : "";
+            configCreatedFromTemplate = false;
+            LoadConfig(false);
+            PopulateModelSelectors(prevId);
+            if (btnReloadConfig != null)
+            {
+                btnReloadConfig.Text = "已重载";
+                var t = new System.Windows.Forms.Timer();
+                t.Interval = 1200;
+                t.Tick += delegate { btnReloadConfig.Text = "重载"; t.Stop(); t.Dispose(); };
+                t.Start();
+            }
+        }
+
+        string StatePath { get { return Path.Combine(stateDir, "state.json"); } }
+
+        void LoadState()
+        {
+            try
+            {
+                if (File.Exists(StatePath))
+                    state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(StatePath, Encoding.UTF8)) ?? new Dictionary<string, object>();
+            }
+            catch { state = new Dictionary<string, object>(); }
+            object v;
+            if (state.TryGetValue("launchPid", out v)) launchPid = Convert.ToInt32(v);
+            if (state.TryGetValue("launchStart", out v)) launchStart = new DateTime(Convert.ToInt64(v));
+            if (state.TryGetValue("launchModelId", out v)) launchModelId = Convert.ToString(v);
+            if (state.TryGetValue("launchLog", out v)) launchLog = Convert.ToString(v);
+            if (state.TryGetValue("darkTheme", out v)) bool.TryParse(Convert.ToString(v), out darkTheme);
+            if (launchPid != 0 && !LaunchAlive()) { launchPid = 0; }
+            launchReady = true; // 上次留在后台的服务视为已就绪过
+            failureShown = true; // 上次的失败不再弹窗
+        }
+
+        void SaveState()
+        {
+            try
+            {
+                Directory.CreateDirectory(stateDir);
+                state["launchPid"] = launchPid;
+                state["launchStart"] = launchStart.Ticks;
+                state["launchModelId"] = launchModelId ?? "";
+                state["launchLog"] = launchLog ?? "";
+                state["darkTheme"] = darkTheme;
+                state["recentDirs"] = RecentDirs();
+                state["lastModel"] = SelectedModel() != null ? SelectedModel().Id : "";
+                File.WriteAllText(StatePath, new JavaScriptSerializer().Serialize(state), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        List<string> RecentDirs()
+        {
+            var list = new List<string>();
+            if (cmbDir != null)
+            {
+                string cur = cmbDir.Text.Trim();
+                if (cur.Length > 0) list.Add(cur);
+                foreach (object o in cmbDir.Items)
+                {
+                    string s = Convert.ToString(o);
+                    if (s.Length > 0 && !list.Exists(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase))) list.Add(s);
+                    if (list.Count >= 10) break;
+                }
+            }
+            else
+            {
+                object v;
+                if (state.TryGetValue("recentDirs", out v) && v is ArrayList)
+                    foreach (object o in (ArrayList)v) list.Add(Convert.ToString(o));
+            }
+            return list;
+        }
+
+        // ================= 界面 =================
+        Label MakeLabel(string text, int x, int y, int w, int h, float size, FontStyle style, Color color)
+        {
+            var l = new Label();
+            l.Text = text; l.Location = new Point(x, y); l.Size = new Size(w, h);
+            l.Font = new Font("Microsoft YaHei UI", size, style); l.ForeColor = color; l.BackColor = Color.Transparent;
+            Controls.Add(l);
+            return l;
+        }
+
+        Button MakeButton(string text, int x, int y, int w, bool primary)
+        {
+            var b = new Button();
+            b.Text = text; b.Location = new Point(x, y); b.Size = new Size(w, 34);
+            b.Font = new Font("Microsoft YaHei UI", 9.5f, primary ? FontStyle.Bold : FontStyle.Regular);
+            b.FlatStyle = FlatStyle.Flat; b.Cursor = Cursors.Hand;
+            b.FlatAppearance.BorderColor = primary ? ButtonAccent : Line;
+            b.BackColor = primary ? ButtonAccent : Card; b.ForeColor = Ink;
+            b.UseVisualStyleBackColor = false;
+            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(237, 154, 119) : Color.FromArgb(237, 233, 227);
+            b.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(211, 114, 77) : Color.FromArgb(228, 222, 214);
+            b.Paint += delegate(object s, PaintEventArgs e)
+            {
+                var btn = (Button)s;
+                if (btn.Enabled) return;
+                using (var bg = new SolidBrush(btn.BackColor)) e.Graphics.FillRectangle(bg, btn.ClientRectangle);
+                if (btn.FlatAppearance.BorderSize > 0)
+                    using (var pen = new Pen(btn.FlatAppearance.BorderColor, btn.FlatAppearance.BorderSize))
+                        e.Graphics.DrawRectangle(pen, 0, 0, btn.Width - 1, btn.Height - 1);
+                TextRenderer.DrawText(e.Graphics, btn.Text, btn.Font, btn.ClientRectangle, btn.ForeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            };
+            Controls.Add(b);
+            return b;
+        }
+
+        ComboBox MakeSelector(string label, int x, int y, int width)
+        {
+            MakeLabel(label, x, y, width, 18, 9f, FontStyle.Regular, Muted);
+            var box = new ComboBox();
+            box.Location = new Point(x, y + 22); box.Size = new Size(width, 30);
+            box.Font = new Font("Microsoft YaHei UI", 9.5f);
+            box.DropDownStyle = ComboBoxStyle.DropDownList;
+            box.BackColor = Card; box.ForeColor = Ink;
+            Controls.Add(box);
+            return box;
+        }
+
+        List<string> DistinctValues(Func<ModelDef, string> selector)
+        {
+            var values = new List<string>();
+            foreach (var m in models)
+            {
+                string value = selector(m);
+                if (value.Length > 0 && !values.Contains(value)) values.Add(value);
+            }
+            return values;
+        }
+
+        void UpdateEngineChoices() { UpdateEngineChoices(null); }
+
+        void UpdateEngineChoices(string preferred)
+        {
+            if (cmbModel == null || cmbEngine == null) return;
+            updatingChoices = true;
+            string model = Convert.ToString(cmbModel.SelectedItem);
+            cmbEngine.Items.Clear(); cmbContext.Items.Clear();
+            foreach (string engine in DistinctValues(delegate(ModelDef m) { return m.Model == model ? m.Engine : ""; })) cmbEngine.Items.Add(engine);
+            int index = preferred != null ? cmbEngine.Items.IndexOf(preferred) : -1;
+            cmbEngine.SelectedIndex = index >= 0 ? index : (cmbEngine.Items.Count > 0 ? 0 : -1);
+            updatingChoices = false;
+            UpdateContextChoices(null);
+        }
+
+        void UpdateContextChoices() { UpdateContextChoices(null); }
+
+        void UpdateContextChoices(string preferred)
+        {
+            if (cmbContext == null) return;
+            updatingChoices = true;
+            string model = Convert.ToString(cmbModel.SelectedItem);
+            string engine = Convert.ToString(cmbEngine.SelectedItem);
+            cmbContext.Items.Clear();
+            foreach (string context in DistinctValues(delegate(ModelDef m) { return m.Model == model && m.Engine == engine ? m.Context : ""; })) cmbContext.Items.Add(context);
+            int index = preferred != null ? cmbContext.Items.IndexOf(preferred) : -1;
+            cmbContext.SelectedIndex = index >= 0 ? index : (cmbContext.Items.Count > 0 ? 0 : -1);
+            updatingChoices = false;
+            RefreshUi();
+        }
+
+        void BuildUi()
+        {
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = Program.Title;
+            BackColor = Bg;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            const int L = 26, W = 600;
+            int y = 18;
+            MakeLabel("LOCAL MODEL WORKBENCH", L, y, 350, 18, 8.5f, FontStyle.Bold, Clay);
+            MakeLabel("FreeModel · 本地模型启动器", L, y + 19, 380, 34, 16.5f, FontStyle.Bold, Ink);
+            btnTheme = MakeButton("深色模式", L + W - 190, y + 22, 88, false);
+            btnTheme.Size = new Size(88, 28);
+            btnTheme.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnTheme.Click += delegate { ToggleTheme(); };
+            btnCopyApi = MakeButton("复制 API", L + W - 92, y + 22, 92, false);
+            btnCopyApi.Size = new Size(92, 28);
+            btnCopyApi.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnCopyApi.Click += delegate { CopyApiAddress(); };
+            y += 54;
+
+            // 状态卡片
+            var card = new Panel();
+            card.Location = new Point(L, y); card.Size = new Size(W, 70); card.BackColor = Card;
+            card.Paint += delegate(object s, PaintEventArgs e) { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1); };
+            Controls.Add(card);
+            dot = new Label(); dot.Text = "●"; dot.Font = new Font("Segoe UI", 18f); dot.ForeColor = Grey;
+            dot.Location = new Point(14, 16); dot.Size = new Size(32, 36); dot.BackColor = Card; card.Controls.Add(dot);
+            statusText = new Label(); statusText.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold); statusText.ForeColor = Ink;
+            statusText.Location = new Point(50, 11); statusText.Size = new Size(W - 62, 24); statusText.BackColor = Card; card.Controls.Add(statusText);
+            statusSub = new Label(); statusSub.Font = new Font("Microsoft YaHei UI", 9f); statusSub.ForeColor = Muted;
+            statusSub.Location = new Point(51, 39); statusSub.Size = new Size(W - 62, 20); statusSub.BackColor = Card; card.Controls.Add(statusSub);
+            y += 88;
+
+            // 依次选择模型、推理引擎和上下文，组合映射回清单中的真实启动配置。
+            MakeLabel("选择运行配置", L, y, 260, 24, 12f, FontStyle.Bold, Ink);
+            btnEditConfig = MakeButton("编辑配置", L + W - 166, y - 2, 86, false);
+            btnEditConfig.Size = new Size(86, 26);
+            btnEditConfig.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnEditConfig.Click += delegate { EditConfig(); };
+            btnReloadConfig = MakeButton("重载", L + W - 74, y - 2, 74, false);
+            btnReloadConfig.Size = new Size(74, 26);
+            btnReloadConfig.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnReloadConfig.Click += delegate { ReloadConfig(); };
+            y += 32;
+            int col = (W - 24) / 3;
+            cmbModel = MakeSelector("模型", L, y, col);
+            cmbEngine = MakeSelector("推理引擎", L + col + 12, y, col);
+            cmbContext = MakeSelector("上下文", L + 2 * (col + 12), y, col);
+            cmbModel.SelectedIndexChanged += delegate { if (!updatingChoices) UpdateEngineChoices(); };
+            cmbEngine.SelectedIndexChanged += delegate { if (!updatingChoices) UpdateContextChoices(); };
+            cmbContext.SelectedIndexChanged += delegate { if (!updatingChoices) RefreshUi(); };
+            object lastModel; state.TryGetValue("lastModel", out lastModel);
+            PopulateModelSelectors(lastModel != null ? Convert.ToString(lastModel) : "");
+            y += 58;
+
+            var detail = new Panel();
+            detail.Location = new Point(L, y); detail.Size = new Size(W, 76); detail.BackColor = Card;
+            detail.Paint += delegate(object s, PaintEventArgs e) { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, detail.Width - 1, detail.Height - 1); };
+            Controls.Add(detail);
+            modelBadge = new Label(); modelBadge.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold); modelBadge.ForeColor = Clay;
+            modelBadge.Location = new Point(14, 10); modelBadge.Size = new Size(W - 28, 20); modelBadge.BackColor = Card; detail.Controls.Add(modelBadge);
+            modelNote = new Label(); modelNote.Font = new Font("Microsoft YaHei UI", 9f); modelNote.ForeColor = Muted;
+            modelNote.Location = new Point(14, 34); modelNote.Size = new Size(W - 28, 34); modelNote.BackColor = Card; modelNote.AutoEllipsis = true; detail.Controls.Add(modelNote);
+            y += 88;
+
+            btnStart = MakeButton("启动模型", L, y + 2, 150, true);
+            btnStop = MakeButton("停止模型", L + 164, y + 2, 110, false);
+            btnWeb = MakeButton("网页聊天", L + 288, y + 2, 110, false);
+            btnStart.Click += delegate { StartSelected(); };
+            btnStop.Click += delegate { StopServer(true); };
+            btnWeb.Click += delegate { OpenUrl("http://127.0.0.1:" + port + "/"); };
+            y += 56;
+
+            // 编程工具
+            MakeLabel("连接到工作区", L, y, 400, 22, 11f, FontStyle.Bold, Ink);
+            MakeLabel("把本地模型交给你的代码工具", L + 340, y + 2, W - 340, 20, 9f, FontStyle.Regular, Muted).TextAlign = ContentAlignment.MiddleRight;
+            y += 30;
+            cmbDir = new ComboBox();
+            cmbDir.Location = new Point(L, y + 4); cmbDir.Size = new Size(W - 92, 26); cmbDir.Font = new Font("Microsoft YaHei UI", 9.5f);
+            cmbDir.DropDownStyle = ComboBoxStyle.DropDown;
+            foreach (string d in RecentDirs()) cmbDir.Items.Add(d);
+            if (defaultDir.Length > 0 && Directory.Exists(defaultDir))
+            {
+                // 默认目录放在下拉列表第一项，最近用过的目录排在后面
+                for (int i = cmbDir.Items.Count - 1; i >= 0; i--)
+                    if (string.Equals(Convert.ToString(cmbDir.Items[i]).TrimEnd('\\'), defaultDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) cmbDir.Items.RemoveAt(i);
+                cmbDir.Items.Insert(0, defaultDir);
+                cmbDir.Text = defaultDir;
+            }
+            else
+                cmbDir.Text = cmbDir.Items.Count > 0 ? Convert.ToString(cmbDir.Items[0]) : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Controls.Add(cmbDir);
+            btnBrowse = MakeButton("选择…", L + W - 84, y + 1, 84, false);
+            btnBrowse.Click += delegate { BrowseDir(); };
+            y += 44;
+            cmbAgent = new ComboBox();
+            cmbAgent.Location = new Point(L, y + 2); cmbAgent.Size = new Size(W - 172, 32);
+            cmbAgent.Font = new Font("Microsoft YaHei UI", 9.5f);
+            cmbAgent.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbAgent.BackColor = Card; cmbAgent.ForeColor = Ink;
+            cmbAgent.Items.Add("OpenCode"); cmbAgent.Items.Add("pi"); cmbAgent.Items.Add("DeepSeek Harness (dsh)");
+            cmbAgent.SelectedIndex = 0;
+            Controls.Add(cmbAgent);
+            btnOpenAgent = MakeButton("打开工具", L + W - 154, y, 154, true);
+            btnOpenAgent.Click += delegate
+            {
+                if (cmbAgent.SelectedIndex == 0) OpenTool("opencode");
+                else if (cmbAgent.SelectedIndex == 1) OpenTool("pi");
+                else if (cmbAgent.SelectedIndex == 2) OpenTool("dsh");
+            };
+            y += 54;
+
+            // 日志
+            MakeLabel("运行日志", L, y, 200, 22, 11f, FontStyle.Bold, Ink);
+            btnLogDir = new Button();
+            btnLogDir.Text = "打开日志文件"; btnLogDir.FlatStyle = FlatStyle.Flat; btnLogDir.FlatAppearance.BorderSize = 0;
+            btnLogDir.ForeColor = Clay; btnLogDir.BackColor = Bg; btnLogDir.Font = new Font("Microsoft YaHei UI", 9f);
+            btnLogDir.Location = new Point(L + W - 110, y - 3); btnLogDir.Size = new Size(110, 26); btnLogDir.TextAlign = ContentAlignment.MiddleRight;
+            btnLogDir.Cursor = Cursors.Hand;
+            btnLogDir.Click += delegate
+            {
+                if (!string.IsNullOrEmpty(launchLog) && File.Exists(launchLog)) Process.Start("notepad.exe", "\"" + launchLog + "\"");
+                else { try { Directory.CreateDirectory(logDir); } catch { } OpenUrl(logDir); }
+            };
+            Controls.Add(btnLogDir);
+            y += 26;
+            txtLog = new TextBox();
+            txtLog.Multiline = true; txtLog.ReadOnly = true; txtLog.ScrollBars = ScrollBars.Vertical; txtLog.WordWrap = true;
+            txtLog.Font = new Font("Consolas", 8.5f); txtLog.BackColor = Color.FromArgb(14, 19, 23); txtLog.ForeColor = Color.FromArgb(196, 214, 211); txtLog.BorderStyle = BorderStyle.FixedSingle;
+            txtLog.Location = new Point(L, y); txtLog.Size = new Size(W, 150);
+            Controls.Add(txtLog);
+            y += 150 + 20;
+
+            ClientSize = new Size(L * 2 + W, y);
+            ResumeLayout(false);
+            PerformLayout();
+            ApplyTheme();
+        }
+
+        void ToggleTheme()
+        {
+            darkTheme = !darkTheme;
+            SaveState();
+            ApplyTheme();
+        }
+
+        void ApplyTheme()
+        {
+            Color oldBg = Bg, oldCard = Card, oldLine = Line, oldInk = Ink, oldMuted = Muted;
+            Color oldAccent = Clay, oldButtonAccent = ButtonAccent, oldGreen = Green, oldAmber = Amber, oldRed = Red, oldGrey = Grey;
+            if (darkTheme)
+            {
+                Bg = Color.FromArgb(25, 25, 26); Card = Color.FromArgb(35, 35, 36);
+                Line = Color.FromArgb(59, 58, 57); Ink = Color.FromArgb(242, 238, 233);
+                Muted = Color.FromArgb(171, 163, 155); Clay = Color.FromArgb(241, 145, 108); ButtonAccent = Color.FromArgb(241, 145, 108);
+                Green = Color.FromArgb(116, 211, 150); Amber = Color.FromArgb(241, 185, 103);
+                Red = Color.FromArgb(247, 123, 112); Grey = Color.FromArgb(133, 130, 126);
+            }
+            else
+            {
+                Bg = Color.FromArgb(246, 245, 242); Card = Color.White;
+                Line = Color.FromArgb(224, 220, 214); Ink = Color.FromArgb(43, 40, 37);
+                Muted = Color.FromArgb(112, 105, 98); Clay = Color.FromArgb(181, 76, 43); ButtonAccent = Color.FromArgb(229, 137, 101);
+                Green = Color.FromArgb(38, 132, 82); Amber = Color.FromArgb(166, 106, 34);
+                Red = Color.FromArgb(190, 67, 65); Grey = Color.FromArgb(153, 147, 139);
+            }
+            BackColor = Bg;
+            ApplyThemeToControls(Controls, oldBg, oldCard, oldLine, oldInk, oldMuted, oldAccent, oldButtonAccent, oldGreen, oldAmber, oldRed, oldGrey);
+            if (btnTheme != null) btnTheme.Text = darkTheme ? "浅色模式" : "深色模式";
+            if (txtLog != null)
+            {
+                txtLog.BackColor = darkTheme ? Color.FromArgb(19, 19, 20) : Color.FromArgb(251, 250, 248);
+                txtLog.ForeColor = darkTheme ? Color.FromArgb(218, 211, 204) : Color.FromArgb(65, 59, 54);
+            }
+            RefreshUi();
+            Invalidate(true);
+        }
+
+        void ApplyThemeToControls(Control.ControlCollection controls, Color oldBg, Color oldCard, Color oldLine, Color oldInk,
+            Color oldMuted, Color oldAccent, Color oldButtonAccent, Color oldGreen, Color oldAmber, Color oldRed, Color oldGrey)
+        {
+            foreach (Control c in controls)
+            {
+                if (c.BackColor == oldBg) c.BackColor = Bg;
+                else if (c.BackColor == oldCard) c.BackColor = Card;
+                if (c.ForeColor == oldInk) c.ForeColor = Ink;
+                else if (c.ForeColor == oldMuted) c.ForeColor = Muted;
+                else if (c.ForeColor == oldAccent) c.ForeColor = Clay;
+                else if (c.ForeColor == oldGreen) c.ForeColor = Green;
+                else if (c.ForeColor == oldAmber) c.ForeColor = Amber;
+                else if (c.ForeColor == oldRed) c.ForeColor = Red;
+                else if (c.ForeColor == oldGrey) c.ForeColor = Grey;
+                var button = c as Button;
+                if (button != null)
+                {
+                    button.FlatAppearance.BorderColor = button == btnStart || button == btnOpenAgent ? ButtonAccent : Line;
+                    button.FlatAppearance.MouseOverBackColor = button == btnStart || button == btnOpenAgent
+                        ? (darkTheme ? Color.FromArgb(250, 164, 130) : Color.FromArgb(237, 154, 119))
+                        : (darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(237, 233, 227));
+                    button.FlatAppearance.MouseDownBackColor = button == btnStart || button == btnOpenAgent
+                        ? (darkTheme ? Color.FromArgb(217, 112, 77) : Color.FromArgb(211, 114, 77))
+                        : (darkTheme ? Color.FromArgb(55, 54, 53) : Color.FromArgb(228, 222, 214));
+                    if (button == btnStart || button == btnOpenAgent)
+                    {
+                        button.BackColor = ButtonAccent;
+                        button.ForeColor = darkTheme ? Bg : Ink;
+                    }
+                    else
+                    {
+                        button.FlatAppearance.BorderColor = Line;
+                        button.FlatAppearance.MouseOverBackColor = darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(237, 233, 227);
+                        button.FlatAppearance.MouseDownBackColor = darkTheme ? Color.FromArgb(55, 54, 53) : Color.FromArgb(228, 222, 214);
+                    }
+                }
+                var panel = c as Panel;
+                if (panel != null && panel.BackColor != Bg) panel.BackColor = Card;
+                var combo = c as ComboBox;
+                if (combo != null) { combo.BackColor = Card; combo.ForeColor = Ink; }
+                ApplyThemeToControls(c.Controls, oldBg, oldCard, oldLine, oldInk, oldMuted, oldAccent, oldButtonAccent, oldGreen, oldAmber, oldRed, oldGrey);
+            }
+        }
+
+        void CopyApiAddress()
+        {
+            try
+            {
+                Clipboard.SetText("http://127.0.0.1:" + port + "/v1");
+                btnCopyApi.Text = "已复制";
+                var t = new System.Windows.Forms.Timer();
+                t.Interval = 1200;
+                t.Tick += delegate { btnCopyApi.Text = "复制 API"; t.Stop(); t.Dispose(); };
+                t.Start();
+            }
+            catch { }
+        }
+
+        ModelDef SelectedModel()
+        {
+            if (cmbModel == null || cmbEngine == null || cmbContext == null) return null;
+            string model = Convert.ToString(cmbModel.SelectedItem);
+            string engine = Convert.ToString(cmbEngine.SelectedItem);
+            string context = Convert.ToString(cmbContext.SelectedItem);
+            return models.Find(m => m.Model == model && m.Engine == engine && m.Context == context);
+        }
+
+        ModelDef ModelById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            return models.Find(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // ================= 轮询 =================
+        void Tick()
+        {
+            if (!checking)
+            {
+                checking = true;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    int code; string id = ProbeServer(out code);
+                    string res = null;
+                    if ((DateTime.Now - lastResource).TotalSeconds >= 3) { res = ReadResources(); lastResource = DateTime.Now; }
+                    try { BeginInvoke(new Action(delegate { OnProbe(code, id, res); })); } catch { }
+                    checking = false;
+                });
+            }
+            ShowLog();
+        }
+
+        // 返回正在服务的模型 ID；code：0 = 端口没开，200 = 就绪，其他 = 端口开着但没就绪
+        string ProbeServer(out int code)
+        {
+            code = 0;
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/v1/models");
+                req.Timeout = 1500; req.ReadWriteTimeout = 1500; req.Proxy = null;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    code = (int)resp.StatusCode;
+                    var root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(sr.ReadToEnd());
+                    var data = root != null && root.ContainsKey("data") ? root["data"] as ArrayList : null;
+                    if (data != null && data.Count > 0)
+                    {
+                        var first = (IDictionary)data[0];
+                        var st = first.Contains("status") ? first["status"] as IDictionary : null;
+                        string sv = st != null ? S(st, "value") : "";
+                        if (sv.Length == 0 || sv == "loaded")
+                        {
+                            // 若引擎返回了清单里认识的别名（alias_of），优先显示别名对应的条目。
+                            foreach (object o in data)
+                            {
+                                var e = o as IDictionary;
+                                if (e != null && e.Contains("alias_of") && ModelById(S(e, "id")) != null) return S(e, "id");
+                            }
+                            return S(first, "id");
+                        }
+                    }
+                    code = 503;
+                }
+            }
+            catch (WebException ex)
+            {
+                var r = ex.Response as HttpWebResponse;
+                code = r != null ? (int)r.StatusCode : 0;
+            }
+            catch { code = 0; }
+            return null;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        class MEMSTAT { public uint dwLength = 64; public uint dwMemoryLoad; public ulong total, avail, tpf, apf, tv, av, aev; }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MEMSTAT m);
+
+        string ReadResources()
+        {
+            var sb = new StringBuilder();
+            try
+            {
+                var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=memory.used,memory.total --format=csv,noheader,nounits");
+                psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true;
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(3000);
+                    var parts = o.Trim().Split(',');
+                    if (parts.Length >= 2)
+                        sb.AppendFormat("显存 {0:0.0} / {1:0.0} GB", double.Parse(parts[0].Trim()) / 1024, double.Parse(parts[1].Trim()) / 1024);
+                }
+            }
+            catch { }
+            try
+            {
+                var m = new MEMSTAT();
+                if (GlobalMemoryStatusEx(m))
+                {
+                    if (sb.Length > 0) sb.Append("    ");
+                    sb.AppendFormat("内存 {0:0.0} / {1:0.0} GB", (m.total - m.avail) / 1073741824.0, m.total / 1073741824.0);
+                }
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        bool LaunchAlive()
+        {
+            if (launchPid == 0) return false;
+            try
+            {
+                var p = Process.GetProcessById(launchPid);
+                if (p.HasExited) return false;
+                return Math.Abs((p.StartTime - launchStart).TotalSeconds) < 2;
+            }
+            catch { return false; }
+        }
+
+        void OnProbe(int code, string id, string res)
+        {
+            if (res != null) resourceText = res;
+            bool alive = LaunchAlive();
+            servingId = code == 200 ? id : null;
+
+            if (code == 200 && id != null) { current = ServerState.Running; if (alive) launchReady = true; }
+            else if (alive) current = ServerState.Starting;
+            else if (launchPid != 0 && launchReady)
+            {
+                // 就绪过、后来退出了（在别处被关掉）：当作已停止
+                launchPid = 0; launchReady = false; current = ServerState.Stopped; SaveState();
+            }
+            else if (launchPid != 0)
+            {
+                // 我们拉起的进程已经退出，却从没就绪
+                current = ServerState.Failed;
+                launchPid = 0; SaveState();
+                if (!failureShown)
+                {
+                    failureShown = true;
+                    BeginInvoke(new Action(delegate
+                    {
+                        MessageBox.Show(this, "模型没能启动，进程已经退出。\n原因见窗口下方的运行日志。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }));
+                }
+            }
+            else if (code != 0) current = ServerState.PortBusy;
+            else if (current != ServerState.Failed) current = ServerState.Stopped;
+
+            // 启动超时
+            if (current == ServerState.Starting)
+            {
+                var m = ModelById(launchModelId);
+                int limit = m != null ? m.ReadyTimeout : 300;
+                if ((DateTime.Now - launchStart).TotalSeconds > limit)
+                {
+                    failureShown = true;
+                    StopServer(false);
+                    current = ServerState.Failed;
+                    MessageBox.Show(this, "等了 " + limit + " 秒模型还没就绪，已经停掉。\n原因见窗口下方的运行日志。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            RefreshUi();
+        }
+
+        void RefreshUi()
+        {
+            if (statusText == null || btnStart == null || btnWeb == null) return;
+            var sel = SelectedModel();
+            if (modelBadge != null)
+            {
+                if (sel != null)
+                {
+                    modelBadge.Text = sel.Name + "    ·    " + sel.Engine + "    ·    " + sel.Context;
+                    modelNote.Text = configCreatedFromTemplate
+                        ? "已从模板生成 launcher.json，请先点「编辑配置」修改本机路径，再点「重载」。"
+                        : sel.Note;
+                }
+                else
+                {
+                    modelBadge.Text = configMissing ? "未找到 launcher.json" : "暂无可用模型配置";
+                    modelNote.Text = "点击右侧「编辑配置」填写本机引擎与模型路径，保存后点击「重载」。";
+                }
+            }
+            string sub = resourceText;
+            switch (current)
+            {
+                case ServerState.Running:
+                    {
+                        var m = ModelById(servingId);
+                        dot.ForeColor = Green;
+                        statusText.Text = "运行中：" + (m != null ? m.Name + " · " + m.Context : servingId);
+                        sub = "现在可以打开 OpenCode / pi / dsh 了" + (sub.Length > 0 ? "    " + sub : "");
+                        break;
+                    }
+                case ServerState.Starting:
+                    {
+                        var m = ModelById(launchModelId);
+                        int secs = (int)(DateTime.Now - launchStart).TotalSeconds;
+                        dot.ForeColor = Amber;
+                        statusText.Text = "正在加载：" + (m != null ? m.Name : launchModelId) + "（" + secs + " 秒）";
+                        sub = "通常要 15 到 60 秒" + (sub.Length > 0 ? "    " + sub : "");
+                        break;
+                    }
+                case ServerState.Failed:
+                    dot.ForeColor = Red; statusText.Text = "启动失败，看下方日志"; break;
+                case ServerState.PortBusy:
+                    dot.ForeColor = Amber; statusText.Text = "端口 " + port + " 被占用，但还没有可用的模型";
+                    sub = "可能是别的程序，或者模型正在别处加载" + (sub.Length > 0 ? "    " + sub : "");
+                    break;
+                default:
+                    dot.ForeColor = Grey; statusText.Text = "模型没有运行"; break;
+            }
+            statusSub.Text = sub;
+
+            bool busy = current == ServerState.Starting;
+            bool up = current == ServerState.Running;
+            bool sameAsRunning = up && sel != null && string.Equals(sel.Id, servingId, StringComparison.OrdinalIgnoreCase);
+            btnStart.Enabled = sel != null && !busy && !sameAsRunning;
+            btnStart.Text = up && !sameAsRunning ? "切换到这个模型" : "启动模型";
+            btnStart.BackColor = btnStart.Enabled ? ButtonAccent : (darkTheme ? Color.FromArgb(46, 45, 44) : Color.FromArgb(236, 232, 226));
+            btnStart.ForeColor = btnStart.Enabled ? (darkTheme ? Bg : Ink) : (darkTheme ? Grey : Color.FromArgb(136, 129, 122));
+            btnStart.FlatAppearance.BorderColor = btnStart.Enabled ? ButtonAccent : Line;
+            btnStop.Enabled = up || busy || current == ServerState.PortBusy && LaunchAlive();
+            btnWeb.Enabled = up;
+            foreach (var b in new[] { btnStop, btnWeb })
+            {
+                b.ForeColor = b.Enabled ? Ink : Grey;
+                b.BackColor = b.Enabled ? Card : (darkTheme ? Color.FromArgb(31, 31, 32) : Color.FromArgb(241, 239, 235));
+                b.FlatAppearance.BorderColor = b.Enabled ? Line : (darkTheme ? Color.FromArgb(48, 47, 46) : Color.FromArgb(232, 228, 222));
+            }
+        }
+
+        // 资源管理器的环境变量是登录时的旧值（之后装的 node、git 不在里面），子进程一律用注册表里最新的 PATH
+        public static string FreshPath()
+        {
+            string m = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine) ?? "";
+            string u = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
+            return Environment.ExpandEnvironmentVariables(m.TrimEnd(';') + ";" + u);
+        }
+
+        void ShowLog()
+        {
+            if (string.IsNullOrEmpty(launchLog) || !File.Exists(launchLog)) return;
+            try
+            {
+                string text;
+                using (var fs = new FileStream(launchLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long start = Math.Max(0, fs.Length - 24000);
+                    fs.Seek(start, SeekOrigin.Begin);
+                    var buf = new byte[fs.Length - start];
+                    int n = fs.Read(buf, 0, buf.Length);
+                    text = Encoding.UTF8.GetString(buf, 0, n);
+                }
+                text = System.Text.RegularExpressions.Regex.Replace(text, "\x1b\\[[0-9;]*[A-Za-z]", "");
+                text = text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+                var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.None);
+                if (lines.Length > 120) text = string.Join("\r\n", lines, lines.Length - 120, 120);
+                if (text != lastLogShown)
+                {
+                    lastLogShown = text;
+                    txtLog.Text = text;
+                    txtLog.SelectionStart = txtLog.TextLength;
+                    txtLog.ScrollToCaret();
+                }
+            }
+            catch { }
+        }
+
+        // ================= 启动 / 停止 =================
+        void StartSelected()
+        {
+            var m = SelectedModel();
+            if (m == null) return;
+            if (!File.Exists(m.Exe))
+            {
+                MessageBox.Show(this, "找不到引擎程序：\n" + m.Exe + "\n\n请点「编辑配置」确认 launcher.json 中的 exe 路径。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            int code; string id = ProbeServer(out code);
+            if (code == 200 && id != null)
+            {
+                if (string.Equals(id, m.Id, StringComparison.OrdinalIgnoreCase)) return;
+                if (MessageBox.Show(this, "现在运行的是 " + id + "。\n要停掉它，换成 " + m.Name + " 吗？", Program.Title,
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                StopServer(false);
+            }
+            else if (code != 0 && !LaunchAlive())
+            {
+                MessageBox.Show(this, "端口 " + port + " 已经被别的程序占用，先关掉它再启动。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            else if (LaunchAlive()) StopServer(false);
+
+            // 等端口释放
+            for (int i = 0; i < 40; i++) { int c; ProbeServer(out c); if (c == 0) break; Thread.Sleep(250); }
+
+            Directory.CreateDirectory(logDir);
+            launchLog = Path.Combine(logDir, "launcher-" + m.Id + ".log");
+            try { File.WriteAllText(launchLog, ""); } catch { }
+            lastLogShown = null; txtLog.Text = "";
+
+            var psi = new ProcessStartInfo("cmd.exe", "/d /s /c \"\"" + m.Exe + "\" " + m.Args + " > \"" + launchLog + "\" 2>&1\"");
+            psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            psi.WorkingDirectory = Directory.Exists(m.Cwd) ? m.Cwd : Path.GetDirectoryName(m.Exe);
+            psi.EnvironmentVariables["PATH"] = FreshPath();
+            psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            try
+            {
+                var p = Process.Start(psi);
+                launchPid = p.Id; launchStart = p.StartTime; launchModelId = m.Id; failureShown = false; launchReady = false;
+                current = ServerState.Starting;
+                SaveState();
+                RefreshUi();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "启动失败：" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        static string RunHidden(string exe, string args, int waitMs)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true;
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(waitMs);
+                    return o;
+                }
+            }
+            catch { return ""; }
+        }
+
+        int ListeningPid()
+        {
+            string o = RunHidden("powershell.exe", "-NoProfile -NonInteractive -Command \"(Get-NetTCPConnection -LocalPort " + port + " -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess\"", 15000);
+            int pid; return int.TryParse(o.Trim(), out pid) ? pid : 0;
+        }
+
+        void StopServer(bool ask)
+        {
+            if (ask && current == ServerState.Running && ModelById(servingId) == null && !LaunchAlive())
+            {
+                if (MessageBox.Show(this, "这个模型服务不是从启动器开的（" + servingId + "）。\n仍然要停掉它吗？", Program.Title,
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            }
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                var pids = new List<int>();
+                if (LaunchAlive()) pids.Add(launchPid);
+                int code; ProbeServer(out code);
+                if (code != 0) { int lp = ListeningPid(); if (lp > 0 && !pids.Contains(lp)) pids.Add(lp); }
+                foreach (int pid in pids) RunHidden("taskkill.exe", "/PID " + pid + " /T /F", 15000);
+                for (int i = 0; i < 40; i++) { int c; ProbeServer(out c); if (c == 0) break; Thread.Sleep(250); }
+                launchPid = 0; failureShown = true;
+                current = ServerState.Stopped;
+                SaveState();
+            }
+            finally { Cursor = Cursors.Default; }
+            lastResource = DateTime.MinValue;
+            RefreshUi();
+        }
+
+        // ================= 打开工具 =================
+        void BrowseDir()
+        {
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "选择要让 AI 工作的项目文件夹";
+                dlg.ShowNewFolderButton = true;
+                if (Directory.Exists(cmbDir.Text)) dlg.SelectedPath = cmbDir.Text;
+                if (dlg.ShowDialog(this) == DialogResult.OK) cmbDir.Text = dlg.SelectedPath;
+            }
+        }
+
+        void RememberDir(string dir)
+        {
+            for (int i = cmbDir.Items.Count - 1; i >= 0; i--)
+                if (string.Equals(Convert.ToString(cmbDir.Items[i]), dir, StringComparison.OrdinalIgnoreCase)) cmbDir.Items.RemoveAt(i);
+            cmbDir.Items.Insert(0, dir);
+            while (cmbDir.Items.Count > 10) cmbDir.Items.RemoveAt(cmbDir.Items.Count - 1);
+            cmbDir.Text = dir;
+            SaveState();
+        }
+
+        void OpenTool(string tool)
+        {
+            string dir = cmbDir.Text.Trim().Trim('"');
+            if (!Directory.Exists(dir))
+            {
+                MessageBox.Show(this, "文件夹不存在：\n" + dir, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string id = servingId;
+            if (current != ServerState.Running || id == null)
+            {
+                var r = MessageBox.Show(this, "本地模型还没就绪，工具会连不上。\n仍然打开吗？", Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) return;
+                var sel = SelectedModel();
+                id = sel != null ? sel.Id : null;
+            }
+            dir = Path.GetFullPath(dir);
+            RememberDir(dir);
+
+            string cmd, title, extraEnv = "";
+            if (tool == "dsh")
+            {
+                // dsh 没有选模型的命令行参数：写一个只改默认模型的 patch 叠加层，用 --patch 传进去。
+                // 它的界面是网页（dsh web 会自动打开浏览器），终端窗口只是它的服务进程，关掉窗口就退出。
+                title = "DeepSeek Harness";
+                cmd = "dsh web";
+                if (id != null)
+                {
+                    string patch = Path.Combine(stateDir, "dsh-model.yml");
+                    try
+                    {
+                        Directory.CreateDirectory(stateDir);
+                        File.WriteAllText(patch, "- id: agent-default-model\n  name: '@deepseek-ai/dsh-agent-default-model'\n  config:\n    provider: local\n    model: " + id + "\n", new UTF8Encoding(false));
+                        cmd += " --patch '" + patch.Replace("'", "''") + "'";
+                    }
+                    catch (Exception ex) { MessageBox.Show(this, "写 dsh 模型配置失败，将使用 dsh 的默认模型：\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                }
+                // 本地服务不校验密钥，但 dsh 要求有；关掉 dsh 的使用数据上报
+                extraEnv = "$env:LOCAL_LLM_API_KEY = 'local'; $env:DSH_TELEMETRY_DISABLED = '1'; ";
+            }
+            else
+            {
+                cmd = tool == "opencode" ? "opencode" : "pi";
+                title = tool == "opencode" ? "OpenCode" : "pi";
+                if (id != null) cmd += (tool == "opencode" ? " -m local/" : " --model local/") + id;
+            }
+            // 终端里先刷新 PATH（pi、dsh 要靠它找到 node），再启动工具；用 -EncodedCommand 避开 wt 对 ; 和引号的解析
+            string script = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); " + extraEnv
+                          + "Write-Host '本地模型：" + (id ?? "未就绪") + "    退出工具后这个窗口留着，可以继续输入命令' -ForegroundColor DarkGray; " + cmd;
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+            string wtDir = dir.TrimEnd('\\');
+            if (wtDir.Length == 2) wtDir += "\\.";
+            string wt = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\wt.exe");
+            try
+            {
+                if (File.Exists(wt))
+                {
+                    var psi = new ProcessStartInfo(wt, "-w new -d \"" + wtDir + "\" --title \"" + title + "\" powershell.exe -NoExit -EncodedCommand " + encoded);
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
+                }
+                else
+                {
+                    var psi = new ProcessStartInfo("powershell.exe", "-NoExit -EncodedCommand " + encoded);
+                    psi.UseShellExecute = true; psi.WorkingDirectory = dir;
+                    Process.Start(psi);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "打开失败：" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        // ================= 关闭 =================
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            SaveState();
+            if (current == ServerState.Running || current == ServerState.Starting)
+            {
+                var r = MessageBox.Show(this,
+                    "模型还在运行，占着显存和内存。\n\n是：停掉模型再退出\n否：让模型留在后台继续跑（下次打开启动器还能看到、能停）\n取消：不退出",
+                    Program.Title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) { e.Cancel = true; return; }
+                if (r == DialogResult.Yes) StopServer(false);
+            }
+            timer.Stop();
+            base.OnFormClosing(e);
+        }
+    }
+}

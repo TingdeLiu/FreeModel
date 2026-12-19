@@ -1,0 +1,39 @@
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "apiKey": "local",
+      "api": "openai-completions",
+      "models": [
+        {
+          "id": "qwen4-35b-a3b-ud-iq4_xs",
+          "name": "Qwen4-35B-A3B IQ4_XS (Strata)",
+          "input": ["text", "image"],
+          "contextWindow": 131072,
+          "maxTokens": 32768
+        },
+        {
+          "id": "Qwen4-35B-A3B-Basalt",
+          "name": "Qwen4-35B-A3B NVFP4 (Basalt)",
+          "input": ["text", "image"],
+          "contextWindow": 131072,
+          "maxTokens": 32768
+        },
+        {
+          "id": "Qwen3.8-27B-UD-Q3_K_XL",
+          "name": "Qwen3.8-27B (llama.cpp)",
+          "input": ["text"],
+          "contextWindow": 32768,
+          "maxTokens": 16384
+        },
+        {
+          "id": "Qwen3VL-8B-Instruct-Q4_K_M",
+          "name": "Qwen3VL-8B (llama.cpp)",
+          "input": ["text", "image"],
+          "contextWindow": 131072,
+          "maxTokens": 16384
+        }
+      ]
+    }
+  }
+}

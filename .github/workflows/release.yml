@@ -1,0 +1,50 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build FreeModel.exe
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\src\build.ps1 -OutDir .\dist -NoShortcut
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          Copy-Item .\configs\launcher.example.json .\dist\launcher.example.json
+          Copy-Item .\README.md .\dist\README.md
+          Copy-Item .\LICENSE .\dist\LICENSE
+          Compress-Archive -Path .\dist\* -DestinationPath .\FreeModel-win-x64.zip -Force
+          $hash = (Get-FileHash .\FreeModel-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  FreeModel-win-x64.zip" | Out-File -FilePath .\SHA256SUMS.txt -Encoding ascii
+          Get-Content .\SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeModel-win-x64
+          path: |
+            FreeModel-win-x64.zip
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag FreeModel-win-x64.zip SHA256SUMS.txt --title "FreeModel $tag" --generate-notes

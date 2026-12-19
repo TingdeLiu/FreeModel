@@ -1,0 +1,27 @@
+# 放到 %USERPROFILE%\.dsh\cordis.patch.yml（对所有 profile 生效）
+# 需设置用户环境变量 LOCAL_LLM_API_KEY=local（FreeModel 启动器会自动注入）
+- id: local-provider
+  name: '@deepseek-ai/dsh-provider-openai'
+  config:
+    id: local
+    baseURL: http://127.0.0.1:8080/v1
+    apiKeyEnv: LOCAL_LLM_API_KEY
+    models:
+      - id: qwen4-35b-a3b-ud-iq4_xs
+        input: [text, image]
+        contextWindow: 131072
+      - id: Qwen4-35B-A3B-Basalt
+        input: [text, image]
+        contextWindow: 131072
+      - id: Qwen3.8-27B-UD-Q3_K_XL
+        input: [text]
+        contextWindow: 32768
+      - id: Qwen3VL-8B-Instruct-Q4_K_M
+        input: [text, image]
+        contextWindow: 131072
+
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: local
+    model: qwen4-35b-a3b-ud-iq4_xs

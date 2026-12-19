@@ -1,0 +1,17 @@
+# Local personal config & runtime artifacts
+launcher.json
+src/launcher.json
+logs/
+dist/
+*.log
+
+# Compiled binaries & generated assets
+*.exe
+*.pdb
+src/icon.ico
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
