@@ -1612,7 +1612,7 @@ namespace FreeModel
                         File.WriteAllText(patch, "- id: agent-default-model\n  name: '@deepseek-ai/dsh-agent-default-model'\n  config:\n    provider: local\n    model: " + id + "\n", new UTF8Encoding(false));
                         cmd += " --patch '" + patch.Replace("'", "''") + "'";
                     }
-                    catch (Exception ex) { MessageBox.Show(this, "写 dsh 模型配置失败，将使用 dsh 的默认模型：\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    catch (Exception ex) { MessageBox.Show(this, T("写 dsh 模型配置失败，将使用 dsh 的默认模型：\n", "Failed to write dsh model patch; using dsh default model:\n") + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 }
                 // 本地服务不校验密钥，但 dsh 要求有；关掉 dsh 的使用数据上报
                 extraEnv = "$env:LOCAL_LLM_API_KEY = 'local'; $env:DSH_TELEMETRY_DISABLED = '1'; ";
@@ -1624,8 +1624,10 @@ namespace FreeModel
                 if (id != null) cmd += (tool == "opencode" ? " -m local/" : " --model local/") + id;
             }
             // 终端里先刷新 PATH（pi、dsh 要靠它找到 node），再启动工具；用 -EncodedCommand 避开 wt 对 ; 和引号的解析
+            string banner = T("本地模型：" + (id ?? "未就绪") + "    退出工具后这个窗口留着，可以继续输入命令",
+                              "Local model: " + (id ?? "not ready") + "    This terminal stays open after exiting the tool");
             string script = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); " + extraEnv
-                          + "Write-Host '本地模型：" + (id ?? "未就绪") + "    退出工具后这个窗口留着，可以继续输入命令' -ForegroundColor DarkGray; " + cmd;
+                          + "Write-Host '" + banner.Replace("'", "''") + "' -ForegroundColor DarkGray; " + cmd;
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
 
             string wtDir = dir.TrimEnd('\\');
