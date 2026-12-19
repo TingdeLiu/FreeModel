@@ -88,6 +88,8 @@ namespace FreeModel
     static class Program
     {
         public const string Title = "FreeModel";
+        public const string Version = "0.1.0";
+        public const string RepoUrl = "https://github.com/TingdeLiu/FreeModel";
 
         [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -156,13 +158,16 @@ namespace FreeModel
         string servingId;
         string resourceText = "";
         DateTime lastResource = DateTime.MinValue;
+        string portBusyInfo = "";
+        DateTime lastPortCheck = DateTime.MinValue;
+        volatile bool checkingUpdate;
 
         // ---- 控件 ----
         Label dot, statusText, statusSub;
         ThemedComboBox cmbModel, cmbEngine, cmbContext;
         Label modelNote, modelBadge;
         bool updatingChoices;
-        Button btnStart, btnStop, btnOpenAgent, btnWeb, btnBrowse, btnLogDir, btnCopyApi, btnTheme, btnEditConfig, btnReloadConfig;
+        Button btnStart, btnStop, btnOpenAgent, btnWeb, btnBrowse, btnLogDir, btnCopyDiag, btnCopyApi, btnTheme, btnUpdate, btnAddModel, btnEditConfig, btnReloadConfig;
         ThemedComboBox cmbDir, cmbAgent;
         Panel logPanel;
         RichTextBox txtLog;
@@ -372,20 +377,117 @@ namespace FreeModel
             catch (Exception ex) { MessageBox.Show(this, "打不开配置文件：\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
-        void ReloadConfig()
+        void ReloadConfig() { ReloadConfig(null, true); }
+
+        void ReloadConfig(string selectId, bool showFeedback)
         {
             var prev = SelectedModel();
-            string prevId = prev != null ? prev.Id : "";
+            string targetId = !string.IsNullOrEmpty(selectId) ? selectId : (prev != null ? prev.Id : "");
             configCreatedFromTemplate = false;
             LoadConfig(false);
-            PopulateModelSelectors(prevId);
-            if (btnReloadConfig != null)
+            PopulateModelSelectors(targetId);
+            if (showFeedback && btnReloadConfig != null)
             {
                 btnReloadConfig.Text = "已重载";
                 var t = new System.Windows.Forms.Timer();
                 t.Interval = 1200;
                 t.Tick += delegate { btnReloadConfig.Text = "重载"; t.Stop(); t.Dispose(); };
                 t.Start();
+            }
+        }
+
+        string ToPortablePath(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return "";
+            try
+            {
+                string root = Path.GetFullPath(appDir).TrimEnd('\\');
+                string full = Path.GetFullPath(fullPath.Trim());
+                if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase)) return "{ROOT}";
+                if (full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+                    return "{ROOT}" + full.Substring(root.Length);
+                return full;
+            }
+            catch { return fullPath; }
+        }
+
+        static string FormatJson(string json)
+        {
+            var sb = new StringBuilder();
+            int indent = 0;
+            bool inStr = false, esc = false;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (inStr)
+                {
+                    sb.Append(ch);
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '"') inStr = false;
+                    continue;
+                }
+                if (ch == '"') { inStr = true; sb.Append(ch); }
+                else if (ch == '{' || ch == '[')
+                {
+                    sb.Append(ch);
+                    if (i + 1 < json.Length && json[i + 1] != '}' && json[i + 1] != ']')
+                    {
+                        sb.Append("\r\n"); indent++; sb.Append(' ', indent * 2);
+                    }
+                }
+                else if (ch == '}' || ch == ']')
+                {
+                    if (i > 0 && json[i - 1] != '{' && json[i - 1] != '[')
+                    {
+                        sb.Append("\r\n"); indent = Math.Max(0, indent - 1); sb.Append(' ', indent * 2);
+                    }
+                    sb.Append(ch);
+                }
+                else if (ch == ',')
+                {
+                    sb.Append(",\r\n"); sb.Append(' ', indent * 2);
+                }
+                else if (ch == ':') sb.Append(": ");
+                else if (!char.IsWhiteSpace(ch)) sb.Append(ch);
+            }
+            sb.Append("\r\n");
+            return sb.ToString();
+        }
+
+        void OpenAddModelDialog()
+        {
+            if (!EnsureConfigFile())
+            {
+                MessageBox.Show(this, "无法创建配置文件：\n" + ConfigPath, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            using (var dlg = new AddModelDialog(appDir, port, darkTheme, Bg, Card, Line, Ink, Muted, Clay, ButtonAccent, models))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.CreatedEntry != null)
+                {
+                    try
+                    {
+                        var js = new JavaScriptSerializer();
+                        Dictionary<string, object> root = null;
+                        if (File.Exists(ConfigPath))
+                            root = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath, Encoding.UTF8));
+                        if (root == null) root = new Dictionary<string, object>();
+                        if (!root.ContainsKey("port")) root["port"] = port;
+                        if (!root.ContainsKey("defaultDir")) root["defaultDir"] = "%USERPROFILE%\\Projects";
+                        if (!root.ContainsKey("logDir")) root["logDir"] = "{ROOT}\\logs";
+                        var list = root.ContainsKey("models") && root["models"] is ArrayList ? (ArrayList)root["models"] : new ArrayList();
+                        list.Add(dlg.CreatedEntry);
+                        root["models"] = list;
+                        File.WriteAllText(ConfigPath, FormatJson(js.Serialize(root)), new UTF8Encoding(false));
+                        ReloadConfig(Convert.ToString(dlg.CreatedEntry["id"]), false);
+                        SaveState();
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, "写入 launcher.json 失败：\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
             }
         }
 
@@ -556,14 +658,18 @@ namespace FreeModel
 
             const int L = 26, W = 600;
             int y = 18;
-            MakeLabel("LOCAL MODEL WORKBENCH", L, y, 350, 18, 8.5f, FontStyle.Bold, Clay);
-            MakeLabel("FreeModel · 本地模型启动器", L, y + 19, 380, 34, 16.5f, FontStyle.Bold, Ink);
-            btnTheme = MakeButton("深色模式", L + W - 190, y + 22, 88, false);
-            btnTheme.Size = new Size(88, 28);
+            MakeLabel("LOCAL MODEL WORKBENCH  ·  v" + Program.Version, L, y, 350, 18, 8.5f, FontStyle.Bold, Clay);
+            MakeLabel("FreeModel · 本地模型启动器", L, y + 19, 340, 34, 16f, FontStyle.Bold, Ink);
+            btnUpdate = MakeButton("检查更新", L + W - 252, y + 22, 80, false);
+            btnUpdate.Size = new Size(80, 28);
+            btnUpdate.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnUpdate.Click += delegate { CheckForUpdates(); };
+            btnTheme = MakeButton("深色模式", L + W - 166, y + 22, 80, false);
+            btnTheme.Size = new Size(80, 28);
             btnTheme.Font = new Font("Microsoft YaHei UI", 8.5f);
             btnTheme.Click += delegate { ToggleTheme(); };
-            btnCopyApi = MakeButton("复制 API", L + W - 92, y + 22, 92, false);
-            btnCopyApi.Size = new Size(92, 28);
+            btnCopyApi = MakeButton("复制 API", L + W - 80, y + 22, 80, false);
+            btnCopyApi.Size = new Size(80, 28);
             btnCopyApi.Font = new Font("Microsoft YaHei UI", 8.5f);
             btnCopyApi.Click += delegate { CopyApiAddress(); };
             y += 54;
@@ -582,13 +688,17 @@ namespace FreeModel
             y += 88;
 
             // 依次选择模型、推理引擎和上下文，组合映射回清单中的真实启动配置。
-            MakeLabel("选择运行配置", L, y, 260, 24, 12f, FontStyle.Bold, Ink);
-            btnEditConfig = MakeButton("编辑配置", L + W - 166, y - 2, 86, false);
-            btnEditConfig.Size = new Size(86, 26);
+            MakeLabel("选择运行配置", L, y, 220, 24, 12f, FontStyle.Bold, Ink);
+            btnAddModel = MakeButton("+ 添加模型", L + W - 240, y - 2, 88, false);
+            btnAddModel.Size = new Size(88, 26);
+            btnAddModel.Font = new Font("Microsoft YaHei UI", 8.5f);
+            btnAddModel.Click += delegate { OpenAddModelDialog(); };
+            btnEditConfig = MakeButton("编辑配置", L + W - 146, y - 2, 78, false);
+            btnEditConfig.Size = new Size(78, 26);
             btnEditConfig.Font = new Font("Microsoft YaHei UI", 8.5f);
             btnEditConfig.Click += delegate { EditConfig(); };
-            btnReloadConfig = MakeButton("重载", L + W - 74, y - 2, 74, false);
-            btnReloadConfig.Size = new Size(74, 26);
+            btnReloadConfig = MakeButton("重载", L + W - 62, y - 2, 62, false);
+            btnReloadConfig.Size = new Size(62, 26);
             btnReloadConfig.Font = new Font("Microsoft YaHei UI", 8.5f);
             btnReloadConfig.Click += delegate { ReloadConfig(); };
             y += 32;
@@ -663,11 +773,18 @@ namespace FreeModel
             y += 54;
 
             // 日志
-            MakeLabel("运行日志", L, y, 200, 22, 11f, FontStyle.Bold, Ink);
+            MakeLabel("运行日志", L, y, 180, 22, 11f, FontStyle.Bold, Ink);
+            btnCopyDiag = new Button();
+            btnCopyDiag.Text = "复制诊断给 AI"; btnCopyDiag.FlatStyle = FlatStyle.Flat; btnCopyDiag.FlatAppearance.BorderSize = 0;
+            btnCopyDiag.ForeColor = Clay; btnCopyDiag.BackColor = Bg; btnCopyDiag.Font = new Font("Microsoft YaHei UI", 9f);
+            btnCopyDiag.Location = new Point(L + W - 216, y - 3); btnCopyDiag.Size = new Size(106, 26); btnCopyDiag.TextAlign = ContentAlignment.MiddleRight;
+            btnCopyDiag.Cursor = Cursors.Hand;
+            btnCopyDiag.Click += delegate { CopyDiagnostics(); };
+            Controls.Add(btnCopyDiag);
             btnLogDir = new Button();
             btnLogDir.Text = "打开日志文件"; btnLogDir.FlatStyle = FlatStyle.Flat; btnLogDir.FlatAppearance.BorderSize = 0;
             btnLogDir.ForeColor = Clay; btnLogDir.BackColor = Bg; btnLogDir.Font = new Font("Microsoft YaHei UI", 9f);
-            btnLogDir.Location = new Point(L + W - 110, y - 3); btnLogDir.Size = new Size(110, 26); btnLogDir.TextAlign = ContentAlignment.MiddleRight;
+            btnLogDir.Location = new Point(L + W - 104, y - 3); btnLogDir.Size = new Size(104, 26); btnLogDir.TextAlign = ContentAlignment.MiddleRight;
             btnLogDir.Cursor = Cursors.Hand;
             btnLogDir.Click += delegate
             {
@@ -768,7 +885,7 @@ namespace FreeModel
                         button.BackColor = ButtonAccent;
                         button.ForeColor = darkTheme ? Color.White : Ink;
                     }
-                    else if (button != btnLogDir)
+                    else if (button != btnLogDir && button != btnCopyDiag)
                     {
                         button.BackColor = Card;
                         button.ForeColor = Ink;
@@ -805,6 +922,142 @@ namespace FreeModel
             catch { }
         }
 
+        void CopyDiagnostics()
+        {
+            try
+            {
+                var sel = SelectedModel();
+                var sb = new StringBuilder();
+                sb.AppendLine("### FreeModel 诊断信息");
+                sb.AppendLine("- 版本：v" + Program.Version);
+                sb.AppendLine("- 系统：" + Environment.OSVersion);
+                sb.AppendLine("- 端口：" + port + "（当前状态：" + current + (portBusyInfo.Length > 0 ? "，占用进程：" + portBusyInfo : "") + "）");
+                if (resourceText.Length > 0) sb.AppendLine("- 资源：" + resourceText);
+                if (sel != null)
+                {
+                    sb.AppendLine("- 当前模型：" + sel.Name + " (`" + sel.Id + "`)");
+                    sb.AppendLine("- 引擎/上下文：" + sel.Engine + " / " + sel.Context);
+                    sb.AppendLine("- exe：`" + sel.Exe + "`（" + (File.Exists(sel.Exe) ? "存在" : "不存在") + "）");
+                    sb.AppendLine("- cwd：`" + sel.Cwd + "`（" + (Directory.Exists(sel.Cwd) ? "存在" : "不存在") + "）");
+                    sb.AppendLine("- args：`" + sel.Args + "`");
+                }
+                else
+                {
+                    sb.AppendLine("- 当前模型：未选中 / 无配置");
+                }
+                string logSnippet = txtLog != null ? txtLog.Text.Trim() : "";
+                if (logSnippet.Length > 0)
+                {
+                    var lines = logSnippet.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+                    if (lines.Length > 60) logSnippet = string.Join("\r\n", lines, lines.Length - 60, 60);
+                    sb.AppendLine();
+                    sb.AppendLine("```text");
+                    sb.AppendLine(logSnippet);
+                    sb.AppendLine("```");
+                }
+                Clipboard.SetText(sb.ToString());
+                btnCopyDiag.Text = "已复制诊断";
+                var t = new System.Windows.Forms.Timer();
+                t.Interval = 1500;
+                t.Tick += delegate { btnCopyDiag.Text = "复制诊断给 AI"; t.Stop(); t.Dispose(); };
+                t.Start();
+            }
+            catch { }
+        }
+
+        static Version ParseSemVer(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+            string s = tag.Trim();
+            if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase)) s = s.Substring(1);
+            int dash = s.IndexOf('-');
+            if (dash > 0) s = s.Substring(0, dash);
+            Version v;
+            return Version.TryParse(s, out v) ? v : null;
+        }
+
+        void CheckForUpdates()
+        {
+            if (checkingUpdate) return;
+            checkingUpdate = true;
+            btnUpdate.Enabled = false;
+            btnUpdate.Text = "检查中…";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string latestTag = null;
+                string err = null;
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288 | SecurityProtocolType.Tls;
+                    var req = (HttpWebRequest)WebRequest.Create(Program.RepoUrl + "/releases/latest");
+                    req.Method = "GET";
+                    req.AllowAutoRedirect = false;
+                    req.UserAgent = "FreeModel/" + Program.Version;
+                    req.Timeout = 8000;
+                    req.ReadWriteTimeout = 8000;
+                    string envProxy = Environment.GetEnvironmentVariable("HTTPS_PROXY")
+                                   ?? Environment.GetEnvironmentVariable("https_proxy")
+                                   ?? Environment.GetEnvironmentVariable("HTTP_PROXY")
+                                   ?? Environment.GetEnvironmentVariable("http_proxy");
+                    if (!string.IsNullOrWhiteSpace(envProxy))
+                    {
+                        try { req.Proxy = new WebProxy(envProxy.Trim()); } catch { }
+                    }
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        string loc = resp.Headers["Location"] ?? "";
+                        int idx = loc.IndexOf("/tag/", StringComparison.OrdinalIgnoreCase);
+                        if (idx >= 0) latestTag = loc.Substring(idx + 5).TrimEnd('/');
+                    }
+                }
+                catch (WebException ex)
+                {
+                    var r = ex.Response as HttpWebResponse;
+                    if (r != null)
+                    {
+                        string loc = r.Headers["Location"] ?? "";
+                        int idx = loc.IndexOf("/tag/", StringComparison.OrdinalIgnoreCase);
+                        if (idx >= 0) latestTag = loc.Substring(idx + 5).TrimEnd('/');
+                        else err = "HTTP " + (int)r.StatusCode;
+                        r.Close();
+                    }
+                    else err = ex.Message;
+                }
+                catch (Exception ex) { err = ex.Message; }
+
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        checkingUpdate = false;
+                        btnUpdate.Enabled = true;
+                        btnUpdate.Text = "检查更新";
+                        if (string.IsNullOrEmpty(latestTag))
+                        {
+                            var r = MessageBox.Show(this, "暂时无法连接 GitHub 检查更新" + (err != null ? "（" + err + "）" : "") + "。\n要手动打开 Releases 页面查看吗？",
+                                Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                            if (r == DialogResult.Yes) OpenUrl(Program.RepoUrl + "/releases");
+                            return;
+                        }
+                        var curVer = ParseSemVer(Program.Version);
+                        var latVer = ParseSemVer(latestTag);
+                        if (curVer != null && latVer != null && latVer > curVer)
+                        {
+                            var r = MessageBox.Show(this, "发现新版本：" + latestTag + "（当前 v" + Program.Version + "）。\n\n是否打开 GitHub Releases 页面下载？",
+                                Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                            if (r == DialogResult.Yes) OpenUrl(Program.RepoUrl + "/releases/tag/" + latestTag);
+                        }
+                        else
+                        {
+                            MessageBox.Show(this, "当前已是最新版本（v" + Program.Version + "，远端最新：" + latestTag + "）。",
+                                Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                    }));
+                }
+                catch { checkingUpdate = false; }
+            });
+        }
+
         ModelDef SelectedModel()
         {
             if (cmbModel == null || cmbEngine == null || cmbContext == null) return null;
@@ -831,7 +1084,16 @@ namespace FreeModel
                     int code; string id = ProbeServer(out code);
                     string res = null;
                     if ((DateTime.Now - lastResource).TotalSeconds >= 3) { res = ReadResources(); lastResource = DateTime.Now; }
-                    try { BeginInvoke(new Action(delegate { OnProbe(code, id, res); })); } catch { }
+                    string busyOwner = null;
+                    if (code != 0 && code != 200 && !LaunchAlive())
+                    {
+                        if ((DateTime.Now - lastPortCheck).TotalSeconds >= 3) { busyOwner = PortOwnerInfo(); lastPortCheck = DateTime.Now; }
+                    }
+                    else
+                    {
+                        busyOwner = "";
+                    }
+                    try { BeginInvoke(new Action(delegate { OnProbe(code, id, res, busyOwner); })); } catch { }
                     checking = false;
                 });
             }
@@ -874,7 +1136,9 @@ namespace FreeModel
             catch (WebException ex)
             {
                 var r = ex.Response as HttpWebResponse;
-                code = r != null ? (int)r.StatusCode : 0;
+                if (r != null) code = (int)r.StatusCode;
+                else if (ex.Status != WebExceptionStatus.ConnectFailure && ex.Status != WebExceptionStatus.Timeout && ListeningPid() > 0) code = -1;
+                else code = 0;
             }
             catch { code = 0; }
             return null;
@@ -925,9 +1189,10 @@ namespace FreeModel
             catch { return false; }
         }
 
-        void OnProbe(int code, string id, string res)
+        void OnProbe(int code, string id, string res, string busyOwner)
         {
             if (res != null) resourceText = res;
+            if (busyOwner != null) portBusyInfo = busyOwner;
             bool alive = LaunchAlive();
             servingId = code == 200 ? id : null;
 
@@ -1013,8 +1278,11 @@ namespace FreeModel
                 case ServerState.Failed:
                     dot.ForeColor = Red; statusText.Text = "启动失败，看下方日志"; break;
                 case ServerState.PortBusy:
-                    dot.ForeColor = Amber; statusText.Text = "端口 " + port + " 被占用，但还没有可用的模型";
-                    sub = "可能是别的程序，或者模型正在别处加载" + (sub.Length > 0 ? "    " + sub : "");
+                    dot.ForeColor = Amber;
+                    statusText.Text = portBusyInfo.Length > 0
+                        ? "端口 " + port + " 被占用：" + portBusyInfo
+                        : "端口 " + port + " 被占用，但还没有可用的模型";
+                    sub = "可能是别的程序，或模型正在别处加载" + (sub.Length > 0 ? "    " + sub : "");
                     break;
                 default:
                     dot.ForeColor = Grey; statusText.Text = "模型没有运行"; break;
@@ -1096,7 +1364,9 @@ namespace FreeModel
             }
             else if (code != 0 && !LaunchAlive())
             {
-                MessageBox.Show(this, "端口 " + port + " 已经被别的程序占用，先关掉它再启动。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string owner = PortOwnerInfo();
+                string who = owner.Length > 0 ? " " + owner + " " : "别的程序";
+                MessageBox.Show(this, "端口 " + port + " 已被" + who + "占用，请先关闭它再启动。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             else if (LaunchAlive()) StopServer(false);
@@ -1147,8 +1417,23 @@ namespace FreeModel
 
         int ListeningPid()
         {
-            string o = RunHidden("powershell.exe", "-NoProfile -NonInteractive -Command \"(Get-NetTCPConnection -LocalPort " + port + " -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess\"", 15000);
-            int pid; return int.TryParse(o.Trim(), out pid) ? pid : 0;
+            string o = RunHidden("netstat.exe", "-ano -p TCP", 5000);
+            var m = System.Text.RegularExpressions.Regex.Match(
+                o, ":" + port + "\\s+(?:0\\.0\\.0\\.0:0|\\[::\\]:0)\\s+\\S+\\s+(\\d+)");
+            int pid;
+            return m.Success && int.TryParse(m.Groups[1].Value, out pid) ? pid : 0;
+        }
+
+        string PortOwnerInfo()
+        {
+            int pid = ListeningPid();
+            if (pid <= 0) return "";
+            try
+            {
+                var p = Process.GetProcessById(pid);
+                return p.ProcessName + " (PID " + pid + ")";
+            }
+            catch { return "PID " + pid; }
         }
 
         void StopServer(bool ask)
@@ -1292,6 +1577,395 @@ namespace FreeModel
             }
             timer.Stop();
             base.OnFormClosing(e);
+        }
+    }
+
+    class AddModelDialog : Form
+    {
+        public Dictionary<string, object> CreatedEntry;
+
+        readonly string appDir;
+        readonly int port;
+        readonly bool darkTheme;
+        readonly Color cBg, cCard, cLine, cInk, cMuted, cAccent, cButtonAccent;
+        readonly List<ModelDef> existing;
+        readonly List<string> scannedFiles = new List<string>();
+
+        ThemedComboBox cmbScan, cmbEngine, cmbContext;
+        TextBox txtModelFile, txtMmproj, txtExe, txtModelName, txtId, txtDisplayName, txtNote;
+        Label lblHint;
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        public AddModelDialog(string appDir, int port, bool darkTheme,
+            Color bg, Color card, Color line, Color ink, Color muted, Color accent, Color buttonAccent, List<ModelDef> existing)
+        {
+            this.appDir = appDir; this.port = port; this.darkTheme = darkTheme;
+            cBg = bg; cCard = card; cLine = line; cInk = ink; cMuted = muted; cAccent = accent; cButtonAccent = buttonAccent;
+            this.existing = existing ?? new List<ModelDef>();
+            BuildDialog();
+            ScanModelsDir();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int dark = darkTheme ? 1 : 0;
+            if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
+                DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
+            int caption = darkTheme ? ColorTranslator.ToWin32(cBg) : unchecked((int)0xFFFFFFFF);
+            DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+        }
+
+        Label AddLbl(string text, int x, int y, int w, int h, float sz, FontStyle st, Color col)
+        {
+            var l = new Label();
+            l.Text = text; l.Location = new Point(x, y); l.Size = new Size(w, h);
+            l.Font = new Font("Microsoft YaHei UI", sz, st); l.ForeColor = col; l.BackColor = Color.Transparent;
+            Controls.Add(l);
+            return l;
+        }
+
+        TextBox AddInput(int x, int y, int w)
+        {
+            var p = new Panel();
+            p.Location = new Point(x, y); p.Size = new Size(w, 28); p.BackColor = cCard;
+            p.Paint += delegate(object s, PaintEventArgs e) { using (var pen = new Pen(cLine)) e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1); };
+            Controls.Add(p);
+            var t = new TextBox();
+            t.BorderStyle = BorderStyle.None; t.Font = new Font("Microsoft YaHei UI", 9f);
+            t.BackColor = cCard; t.ForeColor = cInk;
+            t.Location = new Point(7, 5); t.Size = new Size(w - 14, 18);
+            p.Controls.Add(t);
+            return t;
+        }
+
+        ThemedComboBox AddCombo(int x, int y, int w)
+        {
+            var c = new ThemedComboBox();
+            c.Location = new Point(x, y); c.Size = new Size(w, 28);
+            c.Font = new Font("Microsoft YaHei UI", 9f); c.ItemHeight = 20;
+            c.DropDownStyle = ComboBoxStyle.DropDownList;
+            c.BackColor = cCard; c.ForeColor = cInk; c.BorderColor = cLine; c.ArrowColor = cMuted;
+            c.HoverBackColor = darkTheme ? Color.FromArgb(43, 56, 82) : Color.FromArgb(237, 233, 227);
+            c.HoverForeColor = darkTheme ? Color.White : cInk;
+            Controls.Add(c);
+            return c;
+        }
+
+        Button AddBtn(string text, int x, int y, int w, int h, bool primary)
+        {
+            var b = new Button();
+            b.Text = text; b.Location = new Point(x, y); b.Size = new Size(w, h);
+            b.Font = new Font("Microsoft YaHei UI", 9f, primary ? FontStyle.Bold : FontStyle.Regular);
+            b.FlatStyle = FlatStyle.Flat; b.Cursor = Cursors.Hand; b.UseVisualStyleBackColor = false;
+            b.BackColor = primary ? cButtonAccent : cCard;
+            b.ForeColor = primary ? (darkTheme ? Color.White : cInk) : cInk;
+            b.FlatAppearance.BorderColor = primary ? cButtonAccent : cLine;
+            b.FlatAppearance.MouseOverBackColor = primary
+                ? (darkTheme ? Color.FromArgb(59, 130, 246) : Color.FromArgb(237, 154, 119))
+                : (darkTheme ? Color.FromArgb(36, 42, 54) : Color.FromArgb(237, 233, 227));
+            b.FlatAppearance.MouseDownBackColor = primary
+                ? (darkTheme ? Color.FromArgb(37, 99, 235) : Color.FromArgb(211, 114, 77))
+                : (darkTheme ? Color.FromArgb(44, 51, 66) : Color.FromArgb(228, 222, 214));
+            Controls.Add(b);
+            return b;
+        }
+
+        void BuildDialog()
+        {
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "添加模型配置";
+            BackColor = cBg;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            const int L = 22, W = 500;
+            int y = 16;
+            AddLbl("扫描 models\\ 快速选择（或下方手动浏览文件）", L, y, W, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            cmbScan = AddCombo(L, y, W);
+            cmbScan.SelectedIndexChanged += delegate
+            {
+                int idx = cmbScan.SelectedIndex;
+                if (idx >= 0 && idx < scannedFiles.Count) ApplySelectedModelFile(scannedFiles[idx]);
+            };
+            y += 38;
+
+            AddLbl("模型权重文件（.gguf / .basalt）", L, y, W, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            txtModelFile = AddInput(L, y, W - 88);
+            var btnPickModel = AddBtn("浏览…", L + W - 80, y, 80, 28, false);
+            btnPickModel.Click += delegate { PickModelFile(); };
+            y += 38;
+
+            AddLbl("视觉模块 mmproj（可选，同目录会自动识别）", L, y, W, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            txtMmproj = AddInput(L, y, W - 88);
+            var btnPickMmproj = AddBtn("浏览…", L + W - 80, y, 80, 28, false);
+            btnPickMmproj.Click += delegate { PickMmprojFile(); };
+            y += 36;
+
+            lblHint = AddLbl("路径若位于 FreeModel 目录下，保存时会自动转为 {ROOT}\\ 便携路径。", L, y, W, 18, 8.5f, FontStyle.Regular, cAccent);
+            y += 26;
+
+            int half = (W - 12) / 2;
+            AddLbl("推理引擎", L, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            AddLbl("上下文长度", L + half + 12, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            cmbEngine = AddCombo(L, y, half);
+            cmbEngine.Items.Add("llama.cpp"); cmbEngine.Items.Add("Basalt");
+            cmbEngine.SelectedIndex = 0;
+            cmbEngine.SelectedIndexChanged += delegate { AutoDetectEngineExe(); };
+            cmbContext = AddCombo(L + half + 12, y, half);
+            cmbContext.Items.Add("8K"); cmbContext.Items.Add("16K"); cmbContext.Items.Add("32K"); cmbContext.Items.Add("64K"); cmbContext.Items.Add("128K");
+            cmbContext.SelectedIndex = 2; // 32K
+            y += 38;
+
+            AddLbl("引擎可执行文件（exe）", L, y, W, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            txtExe = AddInput(L, y, W - 88);
+            var btnPickExe = AddBtn("浏览…", L + W - 80, y, 80, 28, false);
+            btnPickExe.Click += delegate { PickExeFile(); };
+            y += 38;
+
+            AddLbl("模型分组名（第一列下拉）", L, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            AddLbl("模型 ID（对外 --alias）", L + half + 12, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            txtModelName = AddInput(L, y, half);
+            txtId = AddInput(L + half + 12, y, half);
+            y += 38;
+
+            AddLbl("展示名称", L, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            AddLbl("备注（可选）", L + half + 12, y, half, 18, 9f, FontStyle.Regular, cMuted);
+            y += 20;
+            txtDisplayName = AddInput(L, y, half);
+            txtNote = AddInput(L + half + 12, y, half);
+            y += 42;
+
+            var btnSave = AddBtn("保存到 launcher.json", L + W - 244, y, 152, 34, true);
+            btnSave.Click += delegate { SaveAndClose(); };
+            var btnCancel = AddBtn("取消", L + W - 84, y, 84, 34, false);
+            btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            y += 50;
+
+            ClientSize = new Size(L * 2 + W, y);
+            AutoDetectEngineExe();
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        void ScanModelsDir()
+        {
+            scannedFiles.Clear();
+            cmbScan.Items.Clear();
+            string modelsDir = Path.Combine(appDir, "models");
+            if (Directory.Exists(modelsDir))
+            {
+                try
+                {
+                    foreach (string file in Directory.GetFiles(modelsDir, "*.*", SearchOption.AllDirectories))
+                    {
+                        string ext = Path.GetExtension(file).ToLowerInvariant();
+                        if (ext != ".gguf" && ext != ".basalt") continue;
+                        string fn = Path.GetFileName(file);
+                        if (fn.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (System.Text.RegularExpressions.Regex.IsMatch(fn, "-000(0[2-9]|[1-9][0-9])-of-\\d{5}\\.gguf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
+                        scannedFiles.Add(file);
+                        cmbScan.Items.Add(file.Substring(modelsDir.Length).TrimStart('\\'));
+                    }
+                }
+                catch { }
+            }
+            if (cmbScan.Items.Count == 0)
+            {
+                cmbScan.Items.Add("（models\\ 中未扫描到 .gguf / .basalt，请点下方「浏览…」选择）");
+                cmbScan.SelectedIndex = 0;
+            }
+            else
+            {
+                cmbScan.SelectedIndex = 0;
+            }
+        }
+
+        string ToPortable(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return "";
+            try
+            {
+                string root = Path.GetFullPath(appDir).TrimEnd('\\');
+                string full = Path.GetFullPath(fullPath.Trim());
+                if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase)) return "{ROOT}";
+                if (full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+                    return "{ROOT}" + full.Substring(root.Length);
+                return full;
+            }
+            catch { return fullPath; }
+        }
+
+        void AutoDetectEngineExe()
+        {
+            string eng = Convert.ToString(cmbEngine.SelectedItem);
+            string cand = eng == "Basalt"
+                ? Path.Combine(appDir, @"engines\basalt\bin\basalt.exe")
+                : Path.Combine(appDir, @"engines\llama.cpp\app\llama-server.exe");
+            txtExe.Text = ToPortable(cand);
+        }
+
+        void ApplySelectedModelFile(string file)
+        {
+            txtModelFile.Text = ToPortable(file);
+            string dir = Path.GetDirectoryName(file);
+            string fileName = Path.GetFileNameWithoutExtension(file);
+            string cleanName = System.Text.RegularExpressions.Regex.Replace(fileName, "-00001-of-\\d{5}$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            string parentName = !string.IsNullOrEmpty(dir) ? Path.GetFileName(dir) : cleanName;
+            string modelGroup = string.Equals(parentName, "models", StringComparison.OrdinalIgnoreCase) ? cleanName : parentName;
+
+            txtModelName.Text = modelGroup;
+            txtId.Text = cleanName;
+            txtDisplayName.Text = modelGroup;
+
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext == ".basalt")
+            {
+                cmbEngine.SelectedItem = "Basalt";
+                txtMmproj.Text = "";
+                lblHint.Text = "已识别 .basalt 权重，自动匹配 Basalt 引擎（默认带 --resident-budget-gib 6 与 --vision dynamic）。";
+                if (string.IsNullOrWhiteSpace(txtNote.Text)) txtNote.Text = "Basalt NVFP4 模型（--resident-budget-gib 6）。";
+            }
+            else
+            {
+                cmbEngine.SelectedItem = "llama.cpp";
+                string foundMmproj = "";
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    try
+                    {
+                        var mms = Directory.GetFiles(dir, "mmproj*.gguf");
+                        if (mms.Length > 0) foundMmproj = mms[0];
+                    }
+                    catch { }
+                }
+                txtMmproj.Text = foundMmproj.Length > 0 ? ToPortable(foundMmproj) : "";
+                if (foundMmproj.Length > 0)
+                {
+                    lblHint.Text = "已自动发现同目录视觉模块：" + Path.GetFileName(foundMmproj) + "（默认放 CPU 运行省显存）";
+                    if (string.IsNullOrWhiteSpace(txtNote.Text)) txtNote.Text = "llama.cpp VLM 模型，已启用 CPU 读图（--no-mmproj-offload）。";
+                }
+                else
+                {
+                    lblHint.Text = "已选中 GGUF 权重，保存后自动生成 llama.cpp 启动参数并写入 launcher.json。";
+                    if (string.IsNullOrWhiteSpace(txtNote.Text)) txtNote.Text = "llama.cpp GGUF 本地模型。";
+                }
+            }
+        }
+
+        void PickModelFile()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "选择模型权重文件（.gguf 或 .basalt）";
+                dlg.Filter = "模型文件 (*.gguf;*.basalt)|*.gguf;*.basalt|所有文件 (*.*)|*.*";
+                string modelsDir = Path.Combine(appDir, "models");
+                dlg.InitialDirectory = Directory.Exists(modelsDir) ? modelsDir : appDir;
+                if (dlg.ShowDialog(this) == DialogResult.OK) ApplySelectedModelFile(dlg.FileName);
+            }
+        }
+
+        void PickMmprojFile()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "选择视觉投影文件（mmproj*.gguf）";
+                dlg.Filter = "GGUF 文件 (*.gguf)|*.gguf|所有文件 (*.*)|*.*";
+                string modelsDir = Path.Combine(appDir, "models");
+                dlg.InitialDirectory = Directory.Exists(modelsDir) ? modelsDir : appDir;
+                if (dlg.ShowDialog(this) == DialogResult.OK) txtMmproj.Text = ToPortable(dlg.FileName);
+            }
+        }
+
+        void PickExeFile()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "选择推理引擎可执行文件";
+                dlg.Filter = "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*";
+                string engDir = Path.Combine(appDir, "engines");
+                dlg.InitialDirectory = Directory.Exists(engDir) ? engDir : appDir;
+                if (dlg.ShowDialog(this) == DialogResult.OK) txtExe.Text = ToPortable(dlg.FileName);
+            }
+        }
+
+        static int ContextToTokens(string ctx)
+        {
+            if (ctx == "8K") return 8192;
+            if (ctx == "16K") return 16384;
+            if (ctx == "32K") return 32768;
+            if (ctx == "64K") return 65536;
+            return 131072;
+        }
+
+        void SaveAndClose()
+        {
+            string modelFile = txtModelFile.Text.Trim();
+            string exe = txtExe.Text.Trim();
+            string modelName = txtModelName.Text.Trim();
+            string id = txtId.Text.Trim();
+            string dispName = txtDisplayName.Text.Trim();
+            string engine = Convert.ToString(cmbEngine.SelectedItem);
+            string ctx = Convert.ToString(cmbContext.SelectedItem);
+            string mmproj = txtMmproj.Text.Trim();
+            string note = txtNote.Text.Trim();
+
+            if (modelFile.Length == 0 || exe.Length == 0 || modelName.Length == 0 || id.Length == 0)
+            {
+                MessageBox.Show(this, "请完整填写：模型文件、引擎 exe、模型分组名与模型 ID。", Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (dispName.Length == 0) dispName = modelName;
+
+            bool dup = existing.Exists(m => m.Model == modelName && m.Engine == engine && m.Context == ctx);
+            if (dup)
+            {
+                MessageBox.Show(this, "清单中已存在相同组合（" + modelName + " / " + engine + " / " + ctx + "）。\n请修改模型分组名或上下文标签以区分。",
+                    Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int tokens = ContextToTokens(ctx);
+            string args;
+            string cwd;
+            if (engine == "Basalt")
+            {
+                args = "serve \"" + modelFile + "\" --alias " + id + " --max-context " + tokens + " --kv int8 --resident-budget-gib 6 --vision dynamic --port " + port;
+                cwd = "{ROOT}\\engines\\basalt";
+            }
+            else
+            {
+                args = "-m \"" + modelFile + "\"";
+                if (mmproj.Length > 0) args += " --mmproj \"" + mmproj + "\" --no-mmproj-offload";
+                args += " --alias " + id + " --host 127.0.0.1 --port " + port + " --device CUDA0 --n-gpu-layers auto --ctx-size " + tokens + " --cache-type-k q8_0 --cache-type-v q8_0";
+                cwd = "{ROOT}\\engines\\llama.cpp";
+            }
+
+            CreatedEntry = new Dictionary<string, object>();
+            CreatedEntry["name"] = dispName;
+            CreatedEntry["model"] = modelName;
+            CreatedEntry["id"] = id;
+            CreatedEntry["engine"] = engine;
+            CreatedEntry["context"] = ctx;
+            CreatedEntry["note"] = note.Length > 0 ? note : (engine + " " + ctx);
+            CreatedEntry["exe"] = exe;
+            CreatedEntry["args"] = args;
+            CreatedEntry["cwd"] = cwd;
+            CreatedEntry["readyTimeout"] = engine == "Basalt" ? 300 : 180;
+
+            DialogResult = DialogResult.OK;
+            Close();
         }
     }
 }

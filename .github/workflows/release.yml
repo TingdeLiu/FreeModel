@@ -33,6 +33,7 @@ jobs:
           Copy-Item .\docs\resources-and-setup.md .\dist\docs\resources-and-setup.md
           Copy-Item .\AGENTS.md .\dist\AGENTS.md
           Copy-Item .\README.md .\dist\README.md
+          Copy-Item .\README_EN.md .\dist\README_EN.md
           Copy-Item .\LICENSE .\dist\LICENSE
           Compress-Archive -Path .\dist\* -DestinationPath .\FreeModel-win-x64.zip -Force
           $hash = (Get-FileHash .\FreeModel-win-x64.zip -Algorithm SHA256).Hash.ToLower()
