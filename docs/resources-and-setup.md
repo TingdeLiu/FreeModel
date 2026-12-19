@@ -42,6 +42,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\F
 | **llama.cpp**（新手首选） | 最通用，几乎所有 GGUF 对话与 VLM 模型都能跑 | 任意 NVIDIA（CUDA）/ AMD（Vulkan·HIP）/ Intel（Vulkan·SYCL）/ CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
 | **Strata**（MoE 主力） | 显存+内存智能专家调度 + MTP 加速（4–6 GB 显存起步） | NVIDIA RTX 20/30/40/50 系；AMD RX 7700–7900 / 9060–9070 / AI PRO R9700 / Strix Halo | https://github.com/Niko1221/Strata/releases | `{ROOT}\engines\Strata\` + `{ROOT}\engines\Strata-data\` |
 | **Basalt**（长文极速） | 原生 NVFP4，生成 ~206 tok/s，32K 长文读入 ~4,570 tok/s | 仅限 NVIDIA RTX 50 系 Blackwell（`sm_120`）+ CUDA 13 + Python 3.12+ | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
+| **vLLM**（经 WSL2） | 直跑 HF `safetensors` / FP8 / AWQ、多卡并行、多 Agent 高并发 | 通过 **WSL2 (Ubuntu)** 使用 NVIDIA / AMD GPU（建议 24 GB+ 显存或双卡） | https://github.com/vllm-project/vllm | WSL2 `.venv` + `{ROOT}\models\hf\` |
 
 > **`llama.cpp` Windows 便携版注意**：NVIDIA 用户需同时下载主程序包（`llama-b*-bin-win-cuda-*-x64.zip`）与运行库包（`cudart-llama-bin-win-cuda-*-x64.zip`）**合并解压到 `app\` 目录**；AMD / Intel 显卡用户可直接下 `bin-win-vulkan` 便携包。
 
@@ -73,7 +74,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\F
 | **6–8 GB 显存 / 16–32 GB 内存** | 7B–9B `Q4_K_M`；32 GB 内存可试 Strata `Inkling 2 Mini` / `Qwen4 Compact` | `llama.cpp` / `Strata` |
 | **12 GB 显存 / 16–32 GB 内存** | `Qwen4-35B-A3B Compact`（11.5 GB）/ `Inkling 2 Mini SQ-10` / 14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | `Strata` / `llama.cpp` |
 | **16 GB 显存 / 32 GB 内存** | `Qwen4-35B-A3B`（`UD-IQ4_XS` / `NVFP4`）主力 + `Qwen3.8-27B` 备用 | `Strata` / `Basalt`（RTX 50）/ `llama.cpp` |
-| **24 GB+ 显存 / 32–64 GB 内存** | `Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`、`Inkling 2 Mini SQ-20` 或 32B–35B `Q4_K_M`–`Q6_K` | `Strata` / `Basalt`（RTX 5090）/ `llama.cpp` |
+| **24 GB+ 显存 / 多卡** | `Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`、32B–35B `Q4_K_M`–`Q6_K` 或 HF 原版 `safetensors`（FP8 / AWQ） | `Strata` / `Basalt`（RTX 5090）/ `llama.cpp` / **`vLLM`（WSL2）** |
 | **8–16 GB 显存 + 64–128 GB 内存** | `Hy4-Flash SQ-64/96/128`、`Qwen3.8-Flash-Next`、`DeepSeek-V4.1-Flash` | `Strata` / `Basalt`（RTX 50） |
 
 ---
@@ -85,5 +86,24 @@ FreeModel 不绑定任何特定推理框架——只要能监听 `127.0.0.1:<por
 1. 将新引擎放入 `{ROOT}\engines\<新引擎名>\`；
 2. 将模型先下载到 `{ROOT}\downloads\`，校验通过后移入 `{ROOT}\models\<模型名>-<量化>\`；
 3. 在 FreeModel 点击 **「编辑配置」**，向 `launcher.json` 的 `models` 数组追加一条对象（使用 `{ROOT}` 相对化路径），保存后点 **「重载」** 即可生效。
+
+#### 示例：通过 `wsl.exe` 接入 WSL2 里的 vLLM
+
+WSL2 会自动把 `127.0.0.1:8080` 映射回 Windows，因此在 `launcher.json` 里直接调用 `wsl.exe` 即可由 FreeModel 统一启停、探测与查看日志：
+
+```json
+{
+  "name": "Qwen3-8B（vLLM WSL2）",
+  "model": "Qwen3-8B",
+  "id": "Qwen3-8B",
+  "engine": "vLLM (WSL2)",
+  "context": "32K",
+  "note": "通过 WSL2 Ubuntu 里的 vLLM 运行 HF 原版 safetensors。",
+  "exe": "C:\\Windows\\System32\\wsl.exe",
+  "args": "-d Ubuntu-24.04 -- ~/.venv-vllm/bin/vllm serve /mnt/d/FreeModel/models/hf/Qwen3-8B --port 8080 --served-model-name Qwen3-8B",
+  "cwd": "{ROOT}",
+  "readyTimeout": 180
+}
+```
 
 > 懒得手改 JSON？直接把 [ai-setup-prompts.md](ai-setup-prompts.md) 中的对应提示词发给你的 AI 助手即可。

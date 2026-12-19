@@ -41,6 +41,7 @@ New-Item -ItemType HardLink `
 | **llama.cpp** (Beginner default) | Broadest GGUF + VLM support, portable zip | Any NVIDIA (CUDA), AMD (Vulkan/HIP), Intel (Vulkan/SYCL), CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
 | **Strata** (MoE primary) | Fast VRAM+RAM expert offloading + MTP (starts at 4–6 GB VRAM) | NVIDIA RTX 20/30/40/50; AMD RX 7700–7900 / 9060–9070 / Strix Halo | https://github.com/Niko1221/Strata/releases | `{ROOT}\engines\Strata\` |
 | **Basalt** (Fastest prefill) | Native NVFP4 (~206 tok/s decode, ~4,570 tok/s prefill) | NVIDIA RTX 50-series Blackwell (`sm_120`) ONLY + CUDA 13 | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
+| **vLLM** *(via WSL2)* | HF `safetensors` / FP8 / AWQ, multi-GPU TP, high-concurrency batching | NVIDIA / AMD GPUs inside **WSL2 (Ubuntu)** (best with 24 GB+ VRAM) | https://github.com/vllm-project/vllm | WSL2 venv + `{ROOT}\models\hf\` |
 | **OpenCode** | Terminal coding agent | Any | https://opencode.ai | `%USERPROFILE%\.config\opencode\opencode.json` |
 | **pi** | Lightweight coding agent | Any | https://github.com/badlogic/pi-mono | `%USERPROFILE%\.pi\agent\models.json` |
 | **DeepSeek Harness (`dsh`)** | Web + CLI agent (`npm i -g @deepseek-ai/dsh`) | Any | `@deepseek-ai/dsh` | `%USERPROFILE%\.dsh\cordis.patch.yml` |
@@ -57,7 +58,7 @@ New-Item -ItemType HardLink `
 | **6–8 GB VRAM / 16–32 GB RAM** | 7B–9B `Q4_K_M`; with 32 GB RAM try `Inkling 2 Mini` / `Qwen4 Compact` on Strata | `llama.cpp` / `Strata` |
 | **12 GB VRAM / 16–32 GB RAM** | `Qwen4-35B-A3B Compact` (11.5 GB) / `Inkling 2 Mini SQ-10` / 14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | `Strata` / `llama.cpp` |
 | **16 GB VRAM / 32 GB RAM** | `Qwen4-35B-A3B` (`UD-IQ4_XS` / `NVFP4`) + `Qwen3.8-27B` backup | `Strata` / `Basalt` (RTX 50) / `llama.cpp` |
-| **24 GB+ VRAM / 32–64 GB RAM** | `Qwen4 Balanced/Ultra` / `UD-Q4_K_XL` / `Inkling 2 Mini SQ-20` / 32B–35B `Q4_K_M`–`Q6_K` | `Strata` / `Basalt` (RTX 5090) / `llama.cpp` |
+| **24 GB+ VRAM / Multi-GPU** | `Qwen4 Balanced/Ultra` / `UD-Q4_K_XL` / 32B–35B `Q4_K_M`–`Q6_K` / HF `safetensors` (FP8 / AWQ) | `Strata` / `Basalt` (RTX 5090) / `llama.cpp` / **`vLLM` (WSL2)** |
 | **8–16 GB VRAM / 64–128 GB RAM** | `Hy4-Flash SQ-64/96/128` / `Qwen3.8-Flash-Next` / `DeepSeek-V4.1-Flash` | `Strata` / `Basalt` (RTX 50) |
 
 Always download large weights into `downloads\` first (using `hf download` or `aria2c -c`), verify completeness, then move the folder into `models\`. Then click **`+ Add Model`** in FreeModel to auto-scan and write `launcher.json`.
@@ -97,5 +98,19 @@ See ready-to-use templates in [configs/](../configs/).
    - Windows Explorer caches `PATH` from login time. FreeModel automatically refreshes the latest `Machine + User PATH` from the registry when launching servers and terminals.
 5. **Components installed inside MSIX-packaged apps are invisible to desktop launchers**
    - MSIX apps redirect `%LOCALAPPDATA%` writes to private `LocalCache` directories. Always install inference engines from native PowerShell / Windows Terminal.
-6. **Extending with any other OpenAI-compatible engine (Ollama, vLLM, SGLang, KoboldCpp, etc.)**
-   - Put the engine under `{ROOT}\engines\<name>\` and add an entry in `launcher.json` that listens on `127.0.0.1:<port>` and serves `/v1/models`.
+6. **Extending with vLLM (via WSL2) or any other OpenAI-compatible engine**
+   - Put native engines under `{ROOT}\engines\<name>\`, or launch Linux-only engines like **vLLM** inside WSL2 directly from `launcher.json` (WSL2 forwards `127.0.0.1:8080` to Windows automatically):
+     ```json
+     {
+       "name": "Qwen3-8B (vLLM WSL2)",
+       "model": "Qwen3-8B",
+       "id": "Qwen3-8B",
+       "engine": "vLLM (WSL2)",
+       "context": "32K",
+       "note": "HF safetensors via WSL2 Ubuntu + vLLM.",
+       "exe": "C:\\Windows\\System32\\wsl.exe",
+       "args": "-d Ubuntu-24.04 -- ~/.venv-vllm/bin/vllm serve /mnt/d/FreeModel/models/hf/Qwen3-8B --port 8080 --served-model-name Qwen3-8B",
+       "cwd": "{ROOT}",
+       "readyTimeout": 180
+     }
+     ```

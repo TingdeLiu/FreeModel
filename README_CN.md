@@ -78,13 +78,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1
 
 ## 不同电脑配置怎么选引擎和模型？
 
-### 1. 三大推理引擎硬件支持速览
+### 1. 主流推理引擎硬件支持速览
 
 | 引擎 | 支持硬件（Windows） | 核心优势 | 官方下载 |
 | --- | --- | --- | --- |
 | **llama.cpp** | **全硬件通用**：NVIDIA（CUDA）、AMD（Vulkan / HIP）、Intel（Vulkan / SYCL）、纯 CPU（AVX2/AVX-512） | 生态最广，几乎所有新模型 GGUF / VLM 第一时间可跑 | [GitHub Releases](https://github.com/ggml-org/llama.cpp/releases) |
 | **Strata** | NVIDIA **RTX 20 / 30 / 40 / 50 系**（4–6 GB 显存起步）；AMD **RX 7700–7900 / 9060–9070 / AI PRO R9700 / Strix Halo** | 显存+内存智能专家调度 + MTP 加速，16 GB 显存也能高速跑 35B MoE | [GitHub Releases](https://github.com/Niko1221/Strata/releases) |
 | **Basalt** | **仅限 NVIDIA RTX 50 系（Blackwell `sm_120`）** + CUDA 13 + Python 3.12+ | 原生 NVFP4 速度极快（尤其长文预填充），兼容 OpenAI / Anthropic API | [GitHub Releases](https://github.com/jesdga95/basalt/releases) |
+| **vLLM**（经 WSL2） | 通过 **WSL2 (Ubuntu)** 使用 NVIDIA / AMD GPU（建议 **24 GB+ 显存 / 多卡**） | 直跑 HF 原版 `safetensors` / FP8 / AWQ、多卡张量并行与多 Agent 高并发吞吐 | [GitHub 仓库](https://github.com/vllm-project/vllm) |
 
 ### 2. 按本机配置推荐方案
 
@@ -94,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1
 | **6–8 GB 显存**（RTX 20/30/40/50 6–8G、AMD/Intel 8G）+ 16–32 GB 内存 | `llama.cpp`（CUDA / Vulkan）；32 GB 内存可选 `Strata` | 日常编码 7B–9B `Q4_K_M`；32 GB 内存可用 Strata 跑 Inkling 2 Mini / Qwen4 Compact | VLM 记得加 `--no-mmproj-offload` 放 CPU 省显存 |
 | **12 GB 显存**（RTX 3060 / 4070 / 5070、RX 7700 XT）+ 16–32 GB 内存 | `Strata` 或 `llama.cpp` | Strata：`Qwen4-35B-A3B Compact`（11.5 GB）/ `Inkling 2 Mini SQ-10`；llama.cpp：14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | 12 GB 显存跑 14B 稠密或 26B–35B MoE 性价比极高 |
 | **16 GB 显存**（RTX 4060 Ti 16G / 4080 / 5060 Ti 16G / 5070 Ti、RX 7800/9070 XT）+ 32 GB 内存 | `Strata` 主力；**RTX 50 系**可加 `Basalt`；`llama.cpp` 备用 | Strata：`Qwen4-35B-A3B UD-IQ4_XS`（128K）；Basalt：`Qwen4 NVFP4`；llama.cpp：`Qwen3.8-27B` | 32 GB 内存跑 Basalt 必加 `--resident-budget-gib 6`，运行前关闭浏览器 |
-| **24 GB+ 显存**（RTX 3090 / 4090 / 5090、RX 7900 XTX）+ 32–64 GB 内存 | `Strata` / `Basalt`（RTX 5090） / `llama.cpp` | Strata：`Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`、`Inkling 2 Mini SQ-20`；llama.cpp：32B–35B `Q4_K_M`–`Q6_K` | 显存充裕可直接上更高量化与更长上下文 |
+| **24 GB+ 显存 / 多卡**（RTX 3090 / 4090 / 5090、RX 7900 XTX）+ 32–64 GB 内存 | `Strata` / `Basalt`（RTX 5090） / `llama.cpp` / **`vLLM`（WSL2）** | Strata：`Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`；llama.cpp：32B–35B `Q4_K_M`–`Q6_K`；**vLLM**：HF 原版 `safetensors` / FP8 / AWQ | 多卡并联、跑 HF 原版权重或多 Agent 高并发优先选 `vLLM`（WSL2） |
 | **大内存方案**（8–16 GB 显存 + 64–128 GB 内存） | `Strata` / `Basalt`（RTX 50 系） | Strata：`Hy4-Flash SQ-64/96/128`、`Qwen3.8-Flash-Next`；Basalt：`DeepSeek-V4.1-Flash` | 充分利用大内存跑超大 MoE，兼顾质量与长上下文 |
 
 ### 3. 真实硬件横评参考（RTX 5060 Ti 16 GB + 32 GB 内存）
