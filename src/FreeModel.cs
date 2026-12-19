@@ -220,10 +220,19 @@ namespace FreeModel
             catch { return Path.Combine(stateDir, "logs"); }
         }
 
+        string ExpandTokens(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = System.Text.RegularExpressions.Regex.Replace(
+                raw, "\\{ROOT\\}", appDir.Replace("$", "$$"),
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return Environment.ExpandEnvironmentVariables(s);
+        }
+
         string ExpandPath(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
-            string expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+            string expanded = ExpandTokens(raw.Trim());
             if (!Path.IsPathRooted(expanded))
             {
                 try { return Path.GetFullPath(Path.Combine(appDir, expanded)); }
@@ -232,9 +241,9 @@ namespace FreeModel
             return expanded;
         }
 
-        static string ExpandEnv(string raw)
+        string ExpandArgs(string raw)
         {
-            return string.IsNullOrEmpty(raw) ? "" : Environment.ExpandEnvironmentVariables(raw);
+            return ExpandTokens(raw);
         }
 
         string FindTemplatePath()
@@ -313,7 +322,7 @@ namespace FreeModel
                         if (m.Model.Length == 0) m.Model = m.Name;
                         m.Note = S(d, "note");
                         m.Exe = ExpandPath(S(d, "exe"));
-                        m.Args = ExpandEnv(S(d, "args"));
+                        m.Args = ExpandArgs(S(d, "args"));
                         m.Cwd = ExpandPath(S(d, "cwd"));
                         string rt = S(d, "readyTimeout");
                         int parsed;

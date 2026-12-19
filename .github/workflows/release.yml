@@ -24,7 +24,14 @@ jobs:
       - name: Package release archive
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Path .\dist\scripts, .\dist\docs, .\dist\configs -Force | Out-Null
           Copy-Item .\configs\launcher.example.json .\dist\launcher.example.json
+          Copy-Item .\configs\* .\dist\configs\
+          Copy-Item .\scripts\init-workspace.ps1 .\dist\scripts\init-workspace.ps1
+          Copy-Item .\scripts\inventory.ps1 .\dist\scripts\inventory.ps1
+          Copy-Item .\docs\ai-setup-prompts.md .\dist\docs\ai-setup-prompts.md
+          Copy-Item .\docs\resources-and-setup.md .\dist\docs\resources-and-setup.md
+          Copy-Item .\AGENTS.md .\dist\AGENTS.md
           Copy-Item .\README.md .\dist\README.md
           Copy-Item .\LICENSE .\dist\LICENSE
           Compress-Archive -Path .\dist\* -DestinationPath .\FreeModel-win-x64.zip -Force

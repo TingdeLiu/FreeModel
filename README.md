@@ -1,8 +1,8 @@
 # <img src="docs/images/icon.png" width="36" align="absmiddle" alt="FreeModel" /> FreeModel
 
-**超轻量 Windows 本地模型工作台 + 多引擎实战部署指南。**
+**超轻量 Windows 本地模型工作台 + AI 辅助一键部署框架。**
 
-只需一个不到 **50 KB**、零第三方依赖的原生桌面程序，就能统一启停 **Strata / Basalt / llama.cpp** 等多种本地推理引擎，并一键把当前模型无缝接入 **OpenCode**、**pi**、**DeepSeek Harness (`dsh`)** 等现代编程 Agent。
+只需一个不到 **50 KB**、零第三方依赖的原生桌面程序，就能在统一的 `{ROOT}` 便携目录框架下，自由启停 **Strata / Basalt / llama.cpp** 等任意 OpenAI 兼容推理引擎，并一键把当前模型无缝接入 **OpenCode**、**pi**、**DeepSeek Harness (`dsh`)** 等现代编程 Agent。
 
 | 浅色模式 | 深色模式 |
 | :---: | :---: |
@@ -10,38 +10,23 @@
 
 ---
 
-## 为什么做 FreeModel？
+## 核心理念：框架搭好，脏活交给 AI 助手
 
-如果你在 Windows 本机同时折腾多个推理引擎和编程 Agent，通常会遇到这些痛点：
-- 不同模型需要不同引擎（MoE 用 Strata/Basalt 跑 170–200 tok/s，稠密/VLM 用 llama.cpp），每次都要翻 `.bat` 命令行；
-- 大家都占 `8080` 端口，切换模型要手动杀进程树、等端口释放；
-- 切完模型后，OpenCode / pi / dsh 还要手动切参数或改 patch；
-- 16 GB 显存 + 32 GB 内存机器上，显存和内存一不留神就爆掉掉速。
+本地部署最耗时的从来不是启动按钮，而是**根据你自己的显卡/内存选引擎、下模型、配参数、踩 Windows 坑**。与其维护脆弱的硬编码安装器，FreeModel 提供：
 
-**FreeModel 把这些流程收敛进一个极简窗口：**
-
-- **极致轻量，源码透明**：单文件 C# WinForms（约 1000 行），直接用 Windows 自带的 `.NET Framework 4.0` 编译器 `csc.exe` 编译，不依赖 Electron、Node 或 Python 运行时。
-- **多引擎统一管理**：通过 `launcher.json` 自由接入 Strata、Basalt、llama.cpp 或任意 OpenAI 兼容本地服务，支持环境变量（`%USERPROFILE%`、`%LOCALAPPDATA%`）与相对路径。
-- **三级联动选配 + 热重载**：按「模型 / 推理引擎 / 上下文」快速选择，界面内置「编辑配置」「重载」按钮，改完 `launcher.json` 即时生效。
-- **实时状态与硬件监控**：每秒探测 `/v1/models` 就绪状态，每 3 秒通过 `nvidia-smi` 与系统 API 展示显存 / 内存占用，内嵌去 ANSI 颜色码的实时日志视图。
-- **一键接入编程 Agent**：记住最近 10 个项目目录，优先用 Windows Terminal 拉起 OpenCode / pi / dsh，自动刷新注册表最新 `PATH`，并为 `dsh` 自动生成模型 `--patch` 配置。
-- **浅色 / 深色双主题**：暖象牙浅色与深灰暗色一键切换，记住上次选中模型与窗口偏好；退出时可选「停止模型退出」或「保留模型在后台继续运行」。
+1. **清晰的全便携框架（`{ROOT}`）**：引擎放 `engines\`，权重放 `models\`，下载中转放 `downloads\`，日志放 `logs\`，`launcher.json` 全程用 `{ROOT}` 占位符，整目录拷到任意盘都能直接用。
+2. **完整的资源地图**：[资源地图与安装配置流程](docs/resources-and-setup.md) 整理了三大引擎官方地址、国内外模型下载源（HF / `hf-mirror.com` / ModelScope）、按显存选型表与扩展接入规范。
+3. **开箱即用的 AI 部署提示词 + `AGENTS.md`**：内置 [AI 助手一键部署与扩展提示词](docs/ai-setup-prompts.md) 和根目录 [AGENTS.md](AGENTS.md)——把提示词直接发给你的 Claude Code / Codex / Cursor / Antigravity，让 AI 体检你的显卡后自动安装引擎、下载校验模型、写入 `launcher.json` 并配好 Agent 客户端。
+4. **极致轻量的原生桌面端**：单文件 C# WinForms（零 Electron / 零 Node / 零 Python 依赖），支持浅色（暖象牙）/ 深色（冷石板蓝）双主题、沉浸式标题栏、显存/内存监控、内嵌实时日志、配置热重载。
 
 ---
 
 ## 快速开始
 
-### 方式 A：直接下载预编译版（推荐）
+### 第 1 步：获取 FreeModel 并建好目录骨架
 
-1. 前往 [Releases](https://github.com/TingdeLiu/FreeModel/releases) 下载 `FreeModel-win-x64.zip` 并解压。
-2. 双击 `FreeModel.exe`（首次启动会自动从 `launcher.example.json` 生成同目录的 `launcher.json`）。
-3. 点击界面右上角 **「编辑配置」**，将 `exe`、`args`、`cwd` 改为你本机的引擎与模型路径，保存后点击 **「重载」** 即可。
-
-> **关于 Windows SmartScreen 提示**：本工具为个人开源项目，未购买商业代码签名证书，首次运行下载的 `.exe` 时 Windows 可能会提示「Windows 已保护你的电脑」。点击「更多信息 → 仍要运行」即可，或者直接用下方「方式 B」3 秒本地自行编译。
-
-### 方式 B：从源码一键本地编译（无需安装 VS / SDK）
-
-Windows 10 / 11 自带 `.NET Framework 4.0` 编译器，克隆仓库后直接执行：
+- **方式 A（下载预编译包）**：前往 [Releases](https://github.com/TingdeLiu/FreeModel/releases) 下载 `FreeModel-win-x64.zip`，解压到你空间充足的 SSD 目录（如 `D:\FreeModel\`）。
+- **方式 B（源码 3 秒本地编译，无需 VS / SDK）**：Windows 10/11 自带 `.NET Framework 4.0` 编译器，直接运行：
 
 ```powershell
 git clone https://github.com/TingdeLiu/FreeModel.git
@@ -49,12 +34,29 @@ cd FreeModel
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 ```
 
-脚本会自动生成图标、编译 `src\FreeModel.exe`，并在桌面与开始菜单创建「FreeModel」快捷方式。  
-如不想创建快捷方式或想输出到指定目录：
+> 仅编译到指定目录且不建快捷方式：`.\src\build.ps1 -OutDir .\dist -NoShortcut`  
+> **关于 Windows SmartScreen 提示**：本工具未购买商业代码签名证书，首次运行下载的 `.exe` 时系统可能弹蓝框提示，点「更多信息 → 仍要运行」即可，或直接用方式 B 从单文件源码本地编译。
+
+初始化标准目录骨架（纯本地、不联网）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\src\build.ps1 -OutDir .\dist -NoShortcut
+powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\FreeModel
 ```
+
+### 第 2 步：用 AI 助手自动装引擎、下模型、接 Agent（推荐）
+
+打开你常用的 AI 工具（Claude Code / Codex / Cursor / Antigravity 等），工作目录选 `D:\FreeModel`，直接复制 [docs/ai-setup-prompts.md](docs/ai-setup-prompts.md) 中的提示词即可完成：
+
+1. **提示词 1**：体检显卡与内存 → 自动下载并验证 `llama.cpp`（或按需装 Strata / Basalt）到 `engines\`；
+2. **提示词 2**：按显存推荐/下载指定模型（支持国内 `hf-mirror.com` 镜像与断点续传）→ 校验后移入 `models\` → 自动写入 `launcher.json`；
+3. **提示词 3**：自动把 OpenCode / pi / dsh 接入本地 `http://127.0.0.1:8080/v1`（含看图声明与 Windows 沙箱权限检查）；
+4. **提示词 4**：后续随时让 AI 扩展接入新引擎或新模型。
+
+> 偏好纯手动安装？完整下载链接与步骤见 [docs/resources-and-setup.md](docs/resources-and-setup.md)。
+
+### 第 3 步：启动使用
+
+双击 `FreeModel.exe` → 选择「模型 / 推理引擎 / 上下文」→ 点 **「启动模型」** → 等状态灯变绿 → 选好代码目录 → 点 **「打开工具」**。修改 `launcher.json` 后直接点界面右上角 **「重载」** 即时生效。
 
 ---
 
@@ -62,24 +64,20 @@ powershell -ExecutionPolicy Bypass -File .\src\build.ps1 -OutDir .\dist -NoShort
 
 ### 1. 启动器配置（`launcher.json`）
 
-参考 [configs/launcher.example.json](configs/launcher.example.json)，字段含义如下：
+参考 [configs/launcher.example.json](configs/launcher.example.json)，路径支持 `{ROOT}`（自动展开为 `FreeModel.exe` 所在目录）以及 `%USERPROFILE%`、`%LOCALAPPDATA%` 等系统环境变量：
 
 | 字段 | 说明 |
 | --- | --- |
 | `port` | 本地服务监听端口（默认 `8080`） |
-| `defaultDir` | 每次打开启动器时默认选中的工作目录，支持 `%USERPROFILE%` 等环境变量 |
-| `logDir` | 日志存放目录，支持相对路径（默认 `logs`）或绝对路径 |
-| `models[].name` | 展示名称（含备注标签） |
-| `models[].model` | 模型分组名（对应第一列下拉框） |
+| `defaultDir` | 打开启动器时默认选中的代码目录 |
+| `logDir` | 日志存放目录（默认 `{ROOT}\logs`） |
+| `models[].name` | 详情卡片展示名 |
+| `models[].model` / `engine` / `context` | 对应界面三级下拉框（三元组需保持唯一） |
 | `models[].id` | 对外暴露的模型 ID，用于匹配 `/v1/models` 并传给 OpenCode / pi / dsh |
-| `models[].engine` | 引擎名称（对应第二列下拉框） |
-| `models[].context` | 上下文长度标签（对应第三列下拉框） |
-| `models[].exe` / `args` / `cwd` | 引擎可执行文件、启动参数与工作目录（均支持 `%ENV%` 展开） |
-| `models[].readyTimeout` | 启动超时时间（秒，默认 `300`） |
+| `models[].exe` / `args` / `cwd` | 引擎启动命令与工作目录（均支持 `{ROOT}` 与 `%ENV%`） |
+| `models[].readyTimeout` | 启动超时秒数（默认 `300`） |
 
-### 2. 编程 Agent 接入配置
-
-将对应模板复制到本机配置目录，即可把 `http://127.0.0.1:8080/v1` 注册为 `local` provider：
+### 2. 编程 Agent 接入模板
 
 | 工具 | 模板文件 | 本机配置路径 |
 | --- | --- | --- |
@@ -89,28 +87,30 @@ powershell -ExecutionPolicy Bypass -File .\src\build.ps1 -OutDir .\dist -NoShort
 
 ---
 
-## 实战文档与实测数据
+## 实战文档导航
 
-本仓库同时整理了消费级 Windows 显卡（RTX 5060 Ti 16 GB + 32 GB RAM）上的本地模型部署经验：
-
-- [本地模型工作区规划指南](docs/workspace-layout.md) — 引擎与权重分离原则、硬链接防重复占空间、自动生成清单脚本 [scripts/inventory.ps1](scripts/inventory.ps1)
-- [多引擎选型、实测数据与视觉配置](docs/engines-and-benchmarks.md) — Qwen4-35B-A3B 在 Strata（171 tok/s）、Basalt NVFP4（206 tok/s）、llama.cpp（65 tok/s）上的速度/质量对比，以及 VLM 看图双端配置
-- [Windows 本地部署避坑清单](docs/windows-troubleshooting.md) — Basalt 内存保护拒答、MoE 换页掉速、`dsh` 沙箱 `Win32Error 5` ACL 权限、MSIX 路径虚拟化等高频坑位
+- [资源地图与安装配置流程](docs/resources-and-setup.md) — `{ROOT}` 目录体系、三大引擎官方来源、国内外模型下载工具与显存选型表
+- [AI 助手一键部署与扩展提示词](docs/ai-setup-prompts.md) — 4 套可直接复制的提示词，让你的 AI 工具自动完成安装与扩展
+- [本地模型工作区规划指南](docs/workspace-layout.md) — 引擎与权重分离原则、NTFS 硬链接复用大文件、自动生成清单脚本
+- [多引擎选型、实测数据与视觉配置](docs/engines-and-benchmarks.md) — RTX 5060 Ti 16 GB 上 Strata（171 tok/s）、Basalt NVFP4（206 tok/s）、llama.cpp（65 tok/s）实测对比与 VLM 双端看图配置
+- [Windows 本地部署避坑清单](docs/windows-troubleshooting.md) — Basalt 内存保护拒答、MoE 换页掉速、`dsh` 沙箱 `Win32Error 5`、MSIX 重定向等真实避坑记录
 
 ---
 
-## 目录结构
+## 仓库结构
 
 ```text
 FreeModel/
+├─ AGENTS.md                    # 给 AI 助手阅读的项目契约与 Windows 避坑规范
 ├─ src/
 │  ├─ FreeModel.cs              # 桌面启动器全部源码（C# 5 WinForms）
-│  ├─ app.manifest              # 高 DPI 与 Win10 兼容清单
-│  └─ build.ps1                 # 零依赖本地编译脚本
-├─ configs/                     # 启动器及 OpenCode / pi / dsh 配置模板
+│  ├─ app.manifest              # 高 DPI 与 Win10 视觉样式清单
+│  └─ build.ps1                 # 零依赖本地编译脚本（内含四色矢量图标绘制）
+├─ configs/                     # 便携版 launcher 及 OpenCode / pi / dsh 配置模板
 ├─ scripts/
+│  ├─ init-workspace.ps1        # 一键建立 engines/models/downloads/logs 骨架
 │  └─ inventory.ps1             # 模型目录扫描脚本（自动生成 MODELS.md）
-├─ docs/                        # 部署规划、引擎实测与 Windows 避坑指南
+├─ docs/                        # 资源地图、AI 部署提示词、实测数据与避坑指南
 └─ .github/workflows/
    └─ release.yml               # 打 tag 自动构建并发布 GitHub Release
 ```
