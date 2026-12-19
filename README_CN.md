@@ -19,7 +19,13 @@
 1. **清晰的全便携框架（`{ROOT}`）**：引擎放 `engines\`，权重放 `models\`，下载中转放 `downloads\`，日志放 `logs\`，`launcher.json` 全程用 `{ROOT}` 占位符，整目录拷到任意盘都能直接用。
 2. **完整的资源地图**：[资源地图与安装配置流程](docs/resources-and-setup.md) 整理了三大引擎官方地址、国内外模型下载源（HF / `hf-mirror.com` / ModelScope）、按显存选型表与扩展接入规范。
 3. **开箱即用的 AI 部署提示词 + `AGENTS.md`**：内置 [AI 助手一键部署与扩展提示词](docs/ai-setup-prompts.md) 和根目录 [AGENTS.md](AGENTS.md)——把提示词直接发给你的 Claude Code / Codex / Cursor / Antigravity，让 AI 体检你的显卡后自动安装引擎、下载校验模型、写入 `launcher.json` 并配好 Agent 客户端。
-4. **极致轻量的原生桌面端**：单文件 C# WinForms（约 **65 KB**，零 Electron / Node / Python 依赖），**首次启动自动跟随系统语言并支持 `EN / 中文` 一键热切换**，内置浅色（暖象牙）/ 深色（冷石板蓝）双主题、沉浸式标题栏、**图形化「+ 添加模型」（自动扫描 `models\` 与 `mmproj`）**、**端口冲突进程名/PID 识别**、**「一键复制诊断给 AI」**与**按需「检查更新」**。
+4. **极致轻量的原生桌面端（约 65 KB，零依赖）**：单文件 C# WinForms，直接用 Windows 自带 `.NET Framework 4.0` 编译（免 Electron / Node / Python 运行时），内置实用工具：
+   - **中英双语热切换（`EN / 中文`）**：首次启动自动跟随 Windows 系统语言，顶部一键实时切换，无需重启。
+   - **图形化「`+ 添加模型`」向导**：自动扫描 `models\` 中的 `.gguf` / `.basalt` 权重与同目录 `mmproj*.gguf` 视觉模块，一键写入 `{ROOT}` 便携配置。
+   - **实时状态与端口占用识别**：每秒探测 `/v1/models`、每 3 秒刷新显存/内存（`nvidia-smi` + Win32），端口冲突时直接显示具体占用进程名与 PID。
+   - **一键「`复制诊断给 AI`」**：把版本号、硬件状态、当前配置路径校验与最近 60 行日志整理成 Markdown，直接粘给 AI 秒排障。
+   - **按需「`检查更新`」**：零后台联网，仅主动点击时探测最新 Release 标签。
+   - **浅色暖象牙 / 深色冷石板蓝双主题**：支持 Windows 沉浸式深色标题栏与自绘扁平控件。
 
 ---
 
@@ -67,6 +73,39 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1
 ### 日常使用
 
 双击 `FreeModel.exe` → 选择「模型 / 推理引擎 / 上下文」→ 点 **「启动模型」** → 等状态灯变绿 → 选好代码目录 → 点 **「打开工具」**。修改 `launcher.json` 后直接点界面右上角 **「重载」** 即时生效。
+
+---
+
+## 不同电脑配置怎么选引擎和模型？
+
+### 1. 三大推理引擎硬件支持速览
+
+| 引擎 | 支持硬件（Windows） | 核心优势 | 官方下载 |
+| --- | --- | --- | --- |
+| **llama.cpp** | **全硬件通用**：NVIDIA（CUDA）、AMD（Vulkan / HIP）、Intel（Vulkan / SYCL）、纯 CPU（AVX2/AVX-512） | 生态最广，几乎所有新模型 GGUF / VLM 第一时间可跑 | [GitHub Releases](https://github.com/ggml-org/llama.cpp/releases) |
+| **Strata** | NVIDIA **RTX 20 / 30 / 40 / 50 系**（4–6 GB 显存起步）；AMD **RX 7700–7900 / 9060–9070 / AI PRO R9700 / Strix Halo** | 显存+内存智能专家调度 + MTP 加速，16 GB 显存也能高速跑 35B MoE | [GitHub Releases](https://github.com/Niko1221/Strata/releases) |
+| **Basalt** | **仅限 NVIDIA RTX 50 系（Blackwell `sm_120`）** + CUDA 13 + Python 3.12+ | 原生 NVFP4 速度极快（尤其长文预填充），兼容 OpenAI / Anthropic API | [GitHub Releases](https://github.com/jesdga95/basalt/releases) |
+
+### 2. 按本机配置推荐方案
+
+| 你的电脑配置 | 推荐推理引擎 | 推荐起步模型与量化 | 说明 / 避坑 |
+| --- | --- | --- | --- |
+| **无独显 / 核显**（16–32 GB 内存） | `llama.cpp`（CPU 或 Vulkan） | 4B–8B `Q4_K_M`（如 Qwen3VL-8B） | 核显优先下 `bin-win-vulkan` 便携包 |
+| **6–8 GB 显存**（RTX 20/30/40/50 6–8G、AMD/Intel 8G）+ 16–32 GB 内存 | `llama.cpp`（CUDA / Vulkan）；32 GB 内存可选 `Strata` | 日常编码 7B–9B `Q4_K_M`；32 GB 内存可用 Strata 跑 Inkling 2 Mini / Qwen4 Compact | VLM 记得加 `--no-mmproj-offload` 放 CPU 省显存 |
+| **12 GB 显存**（RTX 3060 / 4070 / 5070、RX 7700 XT）+ 16–32 GB 内存 | `Strata` 或 `llama.cpp` | Strata：`Qwen4-35B-A3B Compact`（11.5 GB）/ `Inkling 2 Mini SQ-10`；llama.cpp：14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | 12 GB 显存跑 14B 稠密或 26B–35B MoE 性价比极高 |
+| **16 GB 显存**（RTX 4060 Ti 16G / 4080 / 5060 Ti 16G / 5070 Ti、RX 7800/9070 XT）+ 32 GB 内存 | `Strata` 主力；**RTX 50 系**可加 `Basalt`；`llama.cpp` 备用 | Strata：`Qwen4-35B-A3B UD-IQ4_XS`（128K）；Basalt：`Qwen4 NVFP4`；llama.cpp：`Qwen3.8-27B` | 32 GB 内存跑 Basalt 必加 `--resident-budget-gib 6`，运行前关闭浏览器 |
+| **24 GB+ 显存**（RTX 3090 / 4090 / 5090、RX 7900 XTX）+ 32–64 GB 内存 | `Strata` / `Basalt`（RTX 5090） / `llama.cpp` | Strata：`Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`、`Inkling 2 Mini SQ-20`；llama.cpp：32B–35B `Q4_K_M`–`Q6_K` | 显存充裕可直接上更高量化与更长上下文 |
+| **大内存方案**（8–16 GB 显存 + 64–128 GB 内存） | `Strata` / `Basalt`（RTX 50 系） | Strata：`Hy4-Flash SQ-64/96/128`、`Qwen3.8-Flash-Next`；Basalt：`DeepSeek-V4.1-Flash` | 充分利用大内存跑超大 MoE，兼顾质量与长上下文 |
+
+### 3. 真实硬件横评参考（RTX 5060 Ti 16 GB + 32 GB 内存）
+
+同机同模型（**Qwen4-35B-A3B**，支持引擎均开 128K + `int8` K/V 缓存）：
+
+| 引擎与配置 | 生成速度（中位） | 读长文（~32K token） | 显存峰值 | 内存峰值 | 16 道难题 × 2 轮 |
+| --- | --- | --- | --- | --- | --- |
+| **llama.cpp（调优）** | 64.9 tok/s | 1,826 tok/s | 14.9 GB | 30.7 GB | 16 / 16（单轮） |
+| **Strata（`UD-IQ4_XS`, MTP）** | **171.5 tok/s** | 2,867 tok/s | 14.8 GB | 30.3 GB | **31.8 / 32（99%）** |
+| **Basalt 0.7（`NVFP4`, `-r 6`）** | **206.0 tok/s** | **4,574 tok/s** | 15.0 GB | 28.8 GB | 31 / 32（97%） |
 
 ---
 

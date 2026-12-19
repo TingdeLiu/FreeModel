@@ -37,13 +37,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\F
 
 ### 1. 推理引擎（按上手难度排序）
 
-| 引擎 | 适用场景 | 硬件要求 | 官方资源地址 | 解压 / 安装位置 |
+| 引擎 | 适用场景 | 硬件要求（Windows） | 官方资源地址 | 解压 / 安装位置 |
 | --- | --- | --- | --- | --- |
-| **llama.cpp**（新手首选） | 最通用，几乎所有 GGUF 对话与 VLM 模型都能跑 | 任意 NVIDIA / AMD / CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
-| **Strata**（MoE 主力） | 16 GB 显存 + 32 GB 内存跑 35B MoE 达 165–171 tok/s，支持 MTP 与 CPU 读图 | NVIDIA CUDA 显卡 | 搜索官方 Strata 仓库 / 终端版 | `{ROOT}\engines\Strata\` + `{ROOT}\engines\Strata-data\` |
-| **Basalt**（长文极速） | 原生 NVFP4，生成 ~206 tok/s，32K 长文读入 ~4570 tok/s | 仅 NVIDIA RTX 50 系 Blackwell + CUDA 13 | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
+| **llama.cpp**（新手首选） | 最通用，几乎所有 GGUF 对话与 VLM 模型都能跑 | 任意 NVIDIA（CUDA）/ AMD（Vulkan·HIP）/ Intel（Vulkan·SYCL）/ CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
+| **Strata**（MoE 主力） | 显存+内存智能专家调度 + MTP 加速（4–6 GB 显存起步） | NVIDIA RTX 20/30/40/50 系；AMD RX 7700–7900 / 9060–9070 / AI PRO R9700 / Strix Halo | https://github.com/Niko1221/Strata/releases | `{ROOT}\engines\Strata\` + `{ROOT}\engines\Strata-data\` |
+| **Basalt**（长文极速） | 原生 NVFP4，生成 ~206 tok/s，32K 长文读入 ~4,570 tok/s | 仅限 NVIDIA RTX 50 系 Blackwell（`sm_120`）+ CUDA 13 + Python 3.12+ | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
 
-> **`llama.cpp` Windows NVIDIA 便携版注意**：在 Releases 中需要同时下载主程序包（`llama-b*-bin-win-cuda-*-x64.zip`）和运行库包（`cudart-llama-bin-win-cuda-*-x64.zip`），**合并解压到同一个 `app\` 目录**，无需安装数 GB 的系统级 CUDA Toolkit。
+> **`llama.cpp` Windows 便携版注意**：NVIDIA 用户需同时下载主程序包（`llama-b*-bin-win-cuda-*-x64.zip`）与运行库包（`cudart-llama-bin-win-cuda-*-x64.zip`）**合并解压到 `app\` 目录**；AMD / Intel 显卡用户可直接下 `bin-win-vulkan` 便携包。
 
 ### 2. 模型下载源与常用工具
 
@@ -65,14 +65,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\F
 
 ---
 
-## 三、按显存 / 内存选模型参考
+## 三、按电脑配置选引擎与模型参考
 
 | 本机配置 | 推荐起步方案 | 推荐引擎 |
 | --- | --- | --- |
-| **8 GB 显存 / 16 GB 内存** | 7B–9B Q4_K_M（如 Qwen3VL-8B-Q4_K_M） | `llama.cpp` |
-| **12 GB 显存 / 16–32 GB 内存** | 14B Q4_K_M 或 20B–26B MoE Q4_0（如 Gemma-4-26B-A4B） | `llama.cpp` |
-| **16 GB 显存 / 32 GB 内存** | Qwen4-35B-A3B（UD-IQ4_XS / NVFP4）主力 + Qwen3.8-27B 备用 | `Strata` / `Basalt` / `llama.cpp` |
-| **24 GB+ 显存 / 64 GB 内存** | 32B–35B 更高量化（Q4_K_M / Q6_K）或更大 MoE 模型 | `Strata` / `Basalt` / `llama.cpp` |
+| **无独显 / 核显（16–32 GB 内存）** | 4B–8B `Q4_K_M`（如 Qwen3VL-8B） | `llama.cpp`（CPU / Vulkan） |
+| **6–8 GB 显存 / 16–32 GB 内存** | 7B–9B `Q4_K_M`；32 GB 内存可试 Strata `Inkling 2 Mini` / `Qwen4 Compact` | `llama.cpp` / `Strata` |
+| **12 GB 显存 / 16–32 GB 内存** | `Qwen4-35B-A3B Compact`（11.5 GB）/ `Inkling 2 Mini SQ-10` / 14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | `Strata` / `llama.cpp` |
+| **16 GB 显存 / 32 GB 内存** | `Qwen4-35B-A3B`（`UD-IQ4_XS` / `NVFP4`）主力 + `Qwen3.8-27B` 备用 | `Strata` / `Basalt`（RTX 50）/ `llama.cpp` |
+| **24 GB+ 显存 / 32–64 GB 内存** | `Qwen4 Balanced/Ultra`、`UD-Q4_K_XL`、`Inkling 2 Mini SQ-20` 或 32B–35B `Q4_K_M`–`Q6_K` | `Strata` / `Basalt`（RTX 5090）/ `llama.cpp` |
+| **8–16 GB 显存 + 64–128 GB 内存** | `Hy4-Flash SQ-64/96/128`、`Qwen3.8-Flash-Next`、`DeepSeek-V4.1-Flash` | `Strata` / `Basalt`（RTX 50） |
 
 ---
 

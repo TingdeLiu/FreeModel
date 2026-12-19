@@ -71,6 +71,29 @@ powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1
 
 ---
 
+## Which Engine & Model Fit Your PC?
+
+### 1. Supported Inference Engines (Windows)
+
+| Engine | Supported Hardware (Windows) | Best For | Official Releases |
+| --- | --- | --- | --- |
+| **llama.cpp** | **Universal**: NVIDIA (CUDA), AMD (Vulkan / HIP), Intel (Vulkan / SYCL), CPU-only (AVX2/AVX-512) | Broadest day-1 GGUF & VLM compatibility on any PC | [GitHub Releases](https://github.com/ggml-org/llama.cpp/releases) |
+| **Strata** | NVIDIA **RTX 20 / 30 / 40 / 50 series** (starts at 4–6 GB VRAM); AMD **RX 7700–7900 / 9060–9070 / AI PRO R9700 / Strix Halo** | Fast MoE expert offloading (VRAM + RAM) + MTP drafting | [GitHub Releases](https://github.com/Niko1221/Strata/releases) |
+| **Basalt** | **NVIDIA RTX 50-series (Blackwell `sm_120`) ONLY** + CUDA 13 + Python 3.12+ | Fastest native NVFP4 decode & long-context prefill | [GitHub Releases](https://github.com/jesdga95/basalt/releases) |
+
+### 2. Recommended Setup by Hardware Tier
+
+| Your Hardware | Recommended Engine(s) | Suggested Models & Quants | Tips |
+| --- | --- | --- | --- |
+| **CPU-only / Integrated GPU** (16–32 GB RAM) | `llama.cpp` (CPU or Vulkan) | 4B–8B `Q4_K_M` (e.g., Qwen3VL-8B) | Use `bin-win-vulkan` for AMD/Intel iGPUs |
+| **6–8 GB VRAM** (RTX 20/30/40/50 6–8G, AMD/Intel 8G) + 16–32 GB RAM | `llama.cpp` (CUDA / Vulkan); `Strata` if 32 GB RAM | 7B–9B `Q4_K_M`; with 32 GB RAM try Strata `Inkling 2 Mini` / `Qwen4 Compact` | Add `--no-mmproj-offload` for VLMs to save VRAM |
+| **12 GB VRAM** (RTX 3060 / 4070 / 5070, RX 7700 XT) + 16–32 GB RAM | `Strata` or `llama.cpp` | Strata: `Qwen4-35B-A3B Compact` (11.5 GB) / `Inkling 2 Mini SQ-10`; llama.cpp: 14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | Sweet spot for 14B dense or 26B–35B MoE |
+| **16 GB VRAM** (RTX 4060 Ti 16G / 4080 / 5060 Ti 16G / 5070 Ti, RX 7800/9070 XT) + 32 GB RAM | `Strata` primary; `Basalt` (**RTX 50-series**); `llama.cpp` backup | Strata: `Qwen4-35B-A3B UD-IQ4_XS` (128K); Basalt: `Qwen4 NVFP4`; llama.cpp: `Qwen3.8-27B` | Add `--resident-budget-gib 6` for Basalt on 32 GB RAM |
+| **24 GB+ VRAM** (RTX 3090 / 4090 / 5090, RX 7900 XTX) + 32–64 GB RAM | `Strata` / `Basalt` (RTX 5090) / `llama.cpp` | Strata: `Qwen4 Balanced/Ultra`, `UD-Q4_K_XL`, `Inkling 2 Mini SQ-20`; llama.cpp: 32B–35B `Q4_K_M`–`Q6_K` | Room for higher quants and full-GPU offload |
+| **High-RAM MoE Rig** (8–16 GB VRAM + 64–128 GB RAM) | `Strata` / `Basalt` (RTX 50-series) | Strata: `Hy4-Flash SQ-64/96/128`, `Qwen3.8-Flash-Next`; Basalt: `DeepSeek-V4.1-Flash` | Leverage large system RAM for flagship MoE models |
+
+---
+
 ## Real-World Windows Benchmarks (RTX 5060 Ti 16 GB + 32 GB RAM)
 
 Same machine, same model (**Qwen4-35B-A3B**, 128K context where supported, `int8` KV cache):

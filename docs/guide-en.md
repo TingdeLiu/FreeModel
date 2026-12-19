@@ -36,16 +36,16 @@ New-Item -ItemType HardLink `
 
 ## 2. Official Engine & Tool Resources
 
-| Component | Best For | Hardware | Official Source | Install Path |
+| Component | Best For | Hardware (Windows) | Official Source | Install Path |
 | --- | --- | --- | --- | --- |
-| **llama.cpp** (Beginner default) | Broadest GGUF + VLM support, portable zip | Any NVIDIA / AMD / CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
-| **Strata** (MoE primary) | 35B MoE at ~165–171 tok/s on 16 GB VRAM + 32 GB RAM | NVIDIA CUDA | Official Strata repo / terminal edition | `{ROOT}\engines\Strata\` |
-| **Basalt** (Fastest prefill) | Native NVFP4 (~206 tok/s decode, ~4,570 tok/s prefill) | RTX 50-series Blackwell + CUDA 13 | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
+| **llama.cpp** (Beginner default) | Broadest GGUF + VLM support, portable zip | Any NVIDIA (CUDA), AMD (Vulkan/HIP), Intel (Vulkan/SYCL), CPU | https://github.com/ggml-org/llama.cpp/releases | `{ROOT}\engines\llama.cpp\app\` |
+| **Strata** (MoE primary) | Fast VRAM+RAM expert offloading + MTP (starts at 4–6 GB VRAM) | NVIDIA RTX 20/30/40/50; AMD RX 7700–7900 / 9060–9070 / Strix Halo | https://github.com/Niko1221/Strata/releases | `{ROOT}\engines\Strata\` |
+| **Basalt** (Fastest prefill) | Native NVFP4 (~206 tok/s decode, ~4,570 tok/s prefill) | NVIDIA RTX 50-series Blackwell (`sm_120`) ONLY + CUDA 13 | https://github.com/jesdga95/basalt/releases | `{ROOT}\engines\basalt\` |
 | **OpenCode** | Terminal coding agent | Any | https://opencode.ai | `%USERPROFILE%\.config\opencode\opencode.json` |
 | **pi** | Lightweight coding agent | Any | https://github.com/badlogic/pi-mono | `%USERPROFILE%\.pi\agent\models.json` |
 | **DeepSeek Harness (`dsh`)** | Web + CLI agent (`npm i -g @deepseek-ai/dsh`) | Any | `@deepseek-ai/dsh` | `%USERPROFILE%\.dsh\cordis.patch.yml` |
 
-> **llama.cpp Windows NVIDIA note:** Download **both** `llama-b*-bin-win-cuda-*-x64.zip` and `cudart-llama-bin-win-cuda-*-x64.zip` and extract them together into `{ROOT}\engines\llama.cpp\app\` — no multi-GB system CUDA Toolkit install required.
+> **llama.cpp Windows NVIDIA note:** Download **both** `llama-b*-bin-win-cuda-*-x64.zip` and `cudart-llama-bin-win-cuda-*-x64.zip` and extract them together into `{ROOT}\engines\llama.cpp\app\` — no multi-GB system CUDA Toolkit install required. AMD / Intel GPUs can use `bin-win-vulkan`.
 
 ---
 
@@ -53,10 +53,12 @@ New-Item -ItemType HardLink `
 
 | Hardware | Suggested Starting Point | Engine |
 | --- | --- | --- |
-| **8 GB VRAM / 16 GB RAM** | 7B–9B Q4_K_M (e.g., Qwen3VL-8B-Q4_K_M) | `llama.cpp` |
-| **12 GB VRAM / 16–32 GB RAM** | 14B Q4_K_M or 20B–26B MoE Q4_0 (e.g., Gemma-4-26B-A4B) | `llama.cpp` |
-| **16 GB VRAM / 32 GB RAM** | Qwen4-35B-A3B (`UD-IQ4_XS` / `NVFP4`) + Qwen3.8-27B backup | `Strata` / `Basalt` / `llama.cpp` |
-| **24 GB+ VRAM / 64 GB RAM** | 32B–35B higher quants (Q4_K_M / Q6_K) or larger MoE | `Strata` / `Basalt` / `llama.cpp` |
+| **CPU-only / iGPU (16–32 GB RAM)** | 4B–8B `Q4_K_M` (e.g., Qwen3VL-8B) | `llama.cpp` (CPU / Vulkan) |
+| **6–8 GB VRAM / 16–32 GB RAM** | 7B–9B `Q4_K_M`; with 32 GB RAM try `Inkling 2 Mini` / `Qwen4 Compact` on Strata | `llama.cpp` / `Strata` |
+| **12 GB VRAM / 16–32 GB RAM** | `Qwen4-35B-A3B Compact` (11.5 GB) / `Inkling 2 Mini SQ-10` / 14B `Q4_K_M` / `Gemma-4-26B-A4B Q4_0` | `Strata` / `llama.cpp` |
+| **16 GB VRAM / 32 GB RAM** | `Qwen4-35B-A3B` (`UD-IQ4_XS` / `NVFP4`) + `Qwen3.8-27B` backup | `Strata` / `Basalt` (RTX 50) / `llama.cpp` |
+| **24 GB+ VRAM / 32–64 GB RAM** | `Qwen4 Balanced/Ultra` / `UD-Q4_K_XL` / `Inkling 2 Mini SQ-20` / 32B–35B `Q4_K_M`–`Q6_K` | `Strata` / `Basalt` (RTX 5090) / `llama.cpp` |
+| **8–16 GB VRAM / 64–128 GB RAM** | `Hy4-Flash SQ-64/96/128` / `Qwen3.8-Flash-Next` / `DeepSeek-V4.1-Flash` | `Strata` / `Basalt` (RTX 50) |
 
 Always download large weights into `downloads\` first (using `hf download` or `aria2c -c`), verify completeness, then move the folder into `models\`. Then click **`+ Add Model`** in FreeModel to auto-scan and write `launcher.json`.
 
