@@ -6,6 +6,21 @@ FreeModel 的设计理念是：**仓库把目录规范、资源清单和启动�
 
 ---
 
+## 提示词 0：零基础一步到位（带仓库地址，从零装到能用）
+
+> 还没克隆仓库也没关系，直接发给你的 AI 助手即可全自动完成。
+
+```text
+请参考 https://github.com/TingdeLiu/FreeModel（先阅读仓库中的 AGENTS.md 和 docs/resources-and-setup.md），帮我在这台 Windows 电脑上从零部署 FreeModel 本地模型工作台：
+1. 先检查我的显卡型号、显存、系统内存和各盘剩余空间，推荐一个合适的便携根目录（如 D:\FreeModel）并让我确认。
+2. 将 FreeModel 放到该目录，运行 src\build.ps1 编译 FreeModel.exe（并建桌面快捷方式），初始化 engines\、models\、downloads\、logs\ 目录。
+3. 根据我的硬件安装最合适的便携推理引擎到 engines\（默认优先 llama.cpp 便携版；若为 16GB+ 显存或 RTX 50 系显卡可给出 Strata / Basalt 建议），并验证 GPU 识别正常。
+4. 按我的显存推荐并下载 1 个最适合日常编码的开源模型（国内网络请使用 https://hf-mirror.com 镜像，先下到 downloads\ 校验完整后再移入 models\），写入使用 {ROOT} 路径的 launcher.json，并试启动确认 http://127.0.0.1:8080/v1/models 返回正常。
+5. 检查我本机是否安装了 OpenCode / pi / DeepSeek Harness (dsh)，如果有，帮我把 http://127.0.0.1:8080/v1 接入为 local provider（含看图声明与 Windows 权限检查）。
+```
+
+---
+
 ## 提示词 1：环境体检 + 初始化目录 + 安装推理引擎
 
 > 适合第一次部署：让 AI 先检测你的显卡/显存/内存，再自动安装最合适的便携推理引擎。

@@ -23,38 +23,40 @@
 
 ## 快速开始
 
-### 第 1 步：获取 FreeModel 并建好目录骨架
+### 最简方式：复制一段提示词交给你的 AI 助手（推荐）
 
-- **方式 A（下载预编译包）**：前往 [Releases](https://github.com/TingdeLiu/FreeModel/releases) 下载 `FreeModel-win-x64.zip`，解压到你空间充足的 SSD 目录（如 `D:\FreeModel\`）。
-- **方式 B（源码 3 秒本地编译，无需 VS / SDK）**：Windows 10/11 自带 `.NET Framework 4.0` 编译器，直接运行：
+打开你正在使用的 AI 工具（Claude Code / Codex / Cursor / Antigravity / OpenCode 等），直接复制发送下面这段话，AI 会自动阅读本仓库的 [AGENTS.md](AGENTS.md) 与资源清单，并按你的显卡和内存完成全流程部署：
+
+```text
+请参考 https://github.com/TingdeLiu/FreeModel（先阅读仓库中的 AGENTS.md 和 docs/resources-and-setup.md），帮我在这台 Windows 电脑上从零部署 FreeModel 本地模型工作台：
+1. 先检查我的显卡型号、显存、系统内存和各盘剩余空间，推荐一个合适的便携根目录（如 D:\FreeModel）并让我确认。
+2. 将 FreeModel 放到该目录，运行 src\build.ps1 编译 FreeModel.exe（并建桌面快捷方式），初始化 engines\、models\、downloads\、logs\ 目录。
+3. 根据我的硬件安装最合适的便携推理引擎到 engines\（默认优先 llama.cpp 便携版；若为 16GB+ 显存或 RTX 50 系显卡可给出 Strata / Basalt 建议），并验证 GPU 识别正常。
+4. 按我的显存推荐并下载 1 个最适合日常编码的开源模型（国内网络请使用 https://hf-mirror.com 镜像，先下到 downloads\ 校验完整后再移入 models\），写入使用 {ROOT} 路径的 launcher.json，并试启动确认 http://127.0.0.1:8080/v1/models 返回正常。
+5. 检查我本机是否安装了 OpenCode / pi / DeepSeek Harness (dsh)，如果有，帮我把 http://127.0.0.1:8080/v1 接入为 local provider（含看图声明与 Windows 权限检查）。
+```
+
+> 后续想单独加模型、换引擎或接入新工具，可使用 [docs/ai-setup-prompts.md](docs/ai-setup-prompts.md) 中的分场景提示词。
+
+---
+
+### 手动方式：下载或本地编译
+
+- **下载预编译包**：前往 [Releases](https://github.com/TingdeLiu/FreeModel/releases) 下载 `FreeModel-win-x64.zip`，解压到任意大容量 SSD 目录（如 `D:\FreeModel\`）。
+- **源码 3 秒本地编译（无需 VS / SDK）**：Windows 10/11 自带 `.NET Framework 4.0` 编译器：
 
 ```powershell
 git clone https://github.com/TingdeLiu/FreeModel.git
 cd FreeModel
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1
 ```
 
 > 仅编译到指定目录且不建快捷方式：`.\src\build.ps1 -OutDir .\dist -NoShortcut`  
-> **关于 Windows SmartScreen 提示**：本工具未购买商业代码签名证书，首次运行下载的 `.exe` 时系统可能弹蓝框提示，点「更多信息 → 仍要运行」即可，或直接用方式 B 从单文件源码本地编译。
+> **关于 Windows SmartScreen 提示**：本工具未购买商业代码签名证书，首次运行下载的 `.exe` 时系统可能弹蓝框提示，点「更多信息 → 仍要运行」即可，或直接用上方命令从单文件源码本地编译。  
+> 手动安装推理引擎与下载模型的详细步骤及官方链接见 [docs/resources-and-setup.md](docs/resources-and-setup.md)。
 
-初始化标准目录骨架（纯本地、不联网）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\init-workspace.ps1 -Root D:\FreeModel
-```
-
-### 第 2 步：用 AI 助手自动装引擎、下模型、接 Agent（推荐）
-
-打开你常用的 AI 工具（Claude Code / Codex / Cursor / Antigravity 等），工作目录选 `D:\FreeModel`，直接复制 [docs/ai-setup-prompts.md](docs/ai-setup-prompts.md) 中的提示词即可完成：
-
-1. **提示词 1**：体检显卡与内存 → 自动下载并验证 `llama.cpp`（或按需装 Strata / Basalt）到 `engines\`；
-2. **提示词 2**：按显存推荐/下载指定模型（支持国内 `hf-mirror.com` 镜像与断点续传）→ 校验后移入 `models\` → 自动写入 `launcher.json`；
-3. **提示词 3**：自动把 OpenCode / pi / dsh 接入本地 `http://127.0.0.1:8080/v1`（含看图声明与 Windows 沙箱权限检查）；
-4. **提示词 4**：后续随时让 AI 扩展接入新引擎或新模型。
-
-> 偏好纯手动安装？完整下载链接与步骤见 [docs/resources-and-setup.md](docs/resources-and-setup.md)。
-
-### 第 3 步：启动使用
+### 日常使用
 
 双击 `FreeModel.exe` → 选择「模型 / 推理引擎 / 上下文」→ 点 **「启动模型」** → 等状态灯变绿 → 选好代码目录 → 点 **「打开工具」**。修改 `launcher.json` 后直接点界面右上角 **「重载」** 即时生效。
 
