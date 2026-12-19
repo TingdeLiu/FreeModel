@@ -8,7 +8,7 @@ A single **~60 KB**, zero-dependency native Windows desktop app to start, stop, 
 
 | Light Mode | Dark Mode |
 | :---: | :---: |
-| ![FreeModel Light Mode](docs/images/ui-light.png) | ![FreeModel Dark Mode](docs/images/ui-dark.png) |
+| ![FreeModel Light Mode](docs/images/ui-light-en.png) | ![FreeModel Dark Mode](docs/images/ui-dark-en.png) |
 
 ---
 
@@ -26,6 +26,7 @@ Running local LLMs on Windows for coding agents usually means juggling separate 
    - **Real-time health & hardware telemetry**: 1-second `/v1/models` health probing, 3-second VRAM/RAM readout (`nvidia-smi` + Win32), and **port conflict process identification** (shows exact process name + PID when port `8080` is occupied).
    - **One-click "Copy Diagnostics for AI"**: Copies version, hardware stats, active config, path checks, and recent logs as a Markdown snippet ready to paste into your AI assistant.
    - **On-demand "Check Updates"**: Zero background network calls; checks GitHub's latest release tag only when you click it.
+   - **Bilingual UI (English / 中文)**: Automatically follows your Windows UI language on first launch, with a one-click `EN / 中文` switcher in the top bar (no restart needed).
    - **Warm Ivory Light & Cool Slate-Blue Dark themes** with native Windows immersive dark titlebar and custom flat controls.
 
 ---

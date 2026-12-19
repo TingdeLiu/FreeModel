@@ -19,7 +19,7 @@
 1. **清晰的全便携框架（`{ROOT}`）**：引擎放 `engines\`，权重放 `models\`，下载中转放 `downloads\`，日志放 `logs\`，`launcher.json` 全程用 `{ROOT}` 占位符，整目录拷到任意盘都能直接用。
 2. **完整的资源地图**：[资源地图与安装配置流程](docs/resources-and-setup.md) 整理了三大引擎官方地址、国内外模型下载源（HF / `hf-mirror.com` / ModelScope）、按显存选型表与扩展接入规范。
 3. **开箱即用的 AI 部署提示词 + `AGENTS.md`**：内置 [AI 助手一键部署与扩展提示词](docs/ai-setup-prompts.md) 和根目录 [AGENTS.md](AGENTS.md)——把提示词直接发给你的 Claude Code / Codex / Cursor / Antigravity，让 AI 体检你的显卡后自动安装引擎、下载校验模型、写入 `launcher.json` 并配好 Agent 客户端。
-4. **极致轻量的原生桌面端**：单文件 C# WinForms（约 **60 KB**，零 Electron / Node / Python 依赖），内置浅色（暖象牙）/ 深色（冷石板蓝）双主题、沉浸式标题栏、**图形化「+ 添加模型」（自动扫描 `models\` 与 `mmproj`）**、**端口冲突进程名/PID 识别**、**「一键复制诊断给 AI」**与**按需「检查更新」**。
+4. **极致轻量的原生桌面端**：单文件 C# WinForms（约 **65 KB**，零 Electron / Node / Python 依赖），**首次启动自动跟随系统语言并支持 `EN / 中文` 一键热切换**，内置浅色（暖象牙）/ 深色（冷石板蓝）双主题、沉浸式标题栏、**图形化「+ 添加模型」（自动扫描 `models\` 与 `mmproj`）**、**端口冲突进程名/PID 识别**、**「一键复制诊断给 AI」**与**按需「检查更新」**。
 
 ---
 
