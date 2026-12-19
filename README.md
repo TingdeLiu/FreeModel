@@ -1,4 +1,4 @@
-# FreeModel
+# <img src="docs/images/icon.png" width="36" align="absmiddle" alt="FreeModel" /> FreeModel
 
 **超轻量 Windows 本地模型工作台 + 多引擎实战部署指南。**
 

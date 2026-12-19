@@ -23,29 +23,71 @@ $OutDir = (Resolve-Path $OutDir).Path
 $exe = Join-Path $OutDir 'FreeModel.exe'
 $ico = Join-Path $here 'icon.ico'
 
-# ---- 图标：陶土橙圆角方块 + 白色 ">_" ----
+# ---- 图标：Google 风格四色图标（白底圆角方块 + 红黄 ">" + 绿 "_" + 蓝 AI 星芒）----
 if (-not (Test-Path $ico)) {
     Add-Type -AssemblyName System.Drawing
     $sizes = 16, 24, 32, 48, 64, 128, 256
+    $cBlue   = [System.Drawing.Color]::FromArgb(66, 133, 244)   # #4285F4
+    $cRed    = [System.Drawing.Color]::FromArgb(234, 67, 53)    # #EA4335
+    $cYellow = [System.Drawing.Color]::FromArgb(251, 188, 5)    # #FBBC05
+    $cGreen  = [System.Drawing.Color]::FromArgb(52, 168, 83)    # #34A853
     $pngs = foreach ($s in $sizes) {
-        $bmp = New-Object System.Drawing.Bitmap $s, $s
+        $bmp = New-Object System.Drawing.Bitmap $s, $s, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
-        $r = [single]($s * 0.22); $m = [single]([math]::Max(0.5, $s * 0.03)); $w = [single]($s - 2 * $m)
-        $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $path.AddArc($m, $m, 2 * $r, 2 * $r, 180, 90)
-        $path.AddArc($m + $w - 2 * $r, $m, 2 * $r, 2 * $r, 270, 90)
-        $path.AddArc($m + $w - 2 * $r, $m + $w - 2 * $r, 2 * $r, 2 * $r, 0, 90)
-        $path.AddArc($m, $m + $w - 2 * $r, 2 * $r, 2 * $r, 90, 90)
-        $path.CloseFigure()
-        $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(217, 119, 87))), $path)
-        $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), ([single]([math]::Max(1.5, $s * 0.085)))
-        $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
-        $g.DrawLines($pen, [System.Drawing.PointF[]]@(
-            (New-Object System.Drawing.PointF ($s * 0.27), ($s * 0.33)),
-            (New-Object System.Drawing.PointF ($s * 0.45), ($s * 0.50)),
-            (New-Object System.Drawing.PointF ($s * 0.27), ($s * 0.67))))
-        $g.DrawLine($pen, ($s * 0.53), ($s * 0.69), ($s * 0.74), ($s * 0.69))
+        $g.SmoothingMode = 'AntiAlias'
+        $g.PixelOffsetMode = 'HighQuality'
+        $g.CompositingQuality = 'HighQuality'
+
+        $m = [single]([math]::Max(0.75, $s * 0.04))
+        $w = [single]($s - 2 * $m)
+        $r = [single]($w * 0.24)
+        $bgPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $bgPath.AddArc($m, $m, 2 * $r, 2 * $r, 180, 90)
+        $bgPath.AddArc($m + $w - 2 * $r, $m, 2 * $r, 2 * $r, 270, 90)
+        $bgPath.AddArc($m + $w - 2 * $r, $m + $w - 2 * $r, 2 * $r, 2 * $r, 0, 90)
+        $bgPath.AddArc($m, $m + $w - 2 * $r, 2 * $r, 2 * $r, 90, 90)
+        $bgPath.CloseFigure()
+
+        $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+        $g.FillPath($bgBrush, $bgPath); $bgBrush.Dispose()
+        $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(215, 222, 226, 232)), ([single]([math]::Max(0.8, $s * 0.015)))
+        $g.DrawPath($borderPen, $bgPath); $borderPen.Dispose(); $bgPath.Dispose()
+
+        $sw = [single]([math]::Max(2.0, $s * 0.115))
+        $x1 = [single]($s * 0.23); $x2 = [single]($s * 0.44)
+        $yTop = [single]($s * 0.29); $yMid = [single]($s * 0.50); $yBot = [single]($s * 0.71)
+
+        $penYellow = New-Object System.Drawing.Pen $cYellow, $sw
+        $penYellow.StartCap = 'Round'; $penYellow.EndCap = 'Round'
+        $g.DrawLine($penYellow, $x2, $yMid, $x1, $yBot); $penYellow.Dispose()
+
+        $penRed = New-Object System.Drawing.Pen $cRed, $sw
+        $penRed.StartCap = 'Round'; $penRed.EndCap = 'Round'
+        $g.DrawLine($penRed, $x1, $yTop, $x2, $yMid); $penRed.Dispose()
+
+        $penGreen = New-Object System.Drawing.Pen $cGreen, $sw
+        $penGreen.StartCap = 'Round'; $penGreen.EndCap = 'Round'
+        $g.DrawLine($penGreen, [single]($s * 0.53), $yBot, [single]($s * 0.77), $yBot); $penGreen.Dispose()
+
+        $cx = [single]($s * 0.655); $cy = [single]($s * 0.365)
+        $sr = [single]($s * 0.162); $ir = [single]($sr * 0.38)
+        $star = New-Object System.Drawing.Drawing2D.GraphicsPath
+        if ($s -ge 24) {
+            $star.AddBezier($cx, $cy - $sr,  $cx, $cy - $ir,  $cx + $ir, $cy,  $cx + $sr, $cy)
+            $star.AddBezier($cx + $sr, $cy,  $cx + $ir, $cy,  $cx, $cy + $ir,  $cx, $cy + $sr)
+            $star.AddBezier($cx, $cy + $sr,  $cx, $cy + $ir,  $cx - $ir, $cy,  $cx - $sr, $cy)
+            $star.AddBezier($cx - $sr, $cy,  $cx - $ir, $cy,  $cx, $cy - $ir,  $cx, $cy - $sr)
+            $star.CloseFigure()
+        } else {
+            $star.AddPolygon([System.Drawing.PointF[]]@(
+                (New-Object System.Drawing.PointF $cx, ($cy - $sr)),
+                (New-Object System.Drawing.PointF ($cx + $sr), $cy),
+                (New-Object System.Drawing.PointF $cx, ($cy + $sr)),
+                (New-Object System.Drawing.PointF ($cx - $sr), $cy)))
+        }
+        $blueBrush = New-Object System.Drawing.SolidBrush $cBlue
+        $g.FillPath($blueBrush, $star); $blueBrush.Dispose(); $star.Dispose()
+
         $g.Dispose()
         $ms = New-Object System.IO.MemoryStream
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
